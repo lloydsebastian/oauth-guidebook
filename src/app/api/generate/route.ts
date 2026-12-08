@@ -26,18 +26,31 @@ export async function POST(req: NextRequest) {
   const stream = new ReadableStream({
     async start(controller) {
       const send = (ev: AgentProgressEvent) => {
-        controller.enqueue(encoder.encode(JSON.stringify(ev) + '\n'));
+        if (req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(ev) + '\n'));
+        } catch {
+          // Stream already closed
+        }
       };
 
       try {
-        await runLiveOAuthResearch(query, send);
+        await runLiveOAuthResearch(query, send, req.signal);
       } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          // Request was cancelled by the client; nothing was saved.
+          return;
+        }
         send({
           stage: 'error',
           message: err instanceof Error ? err.message : 'Research agent failed',
         });
       } finally {
-        controller.close();
+        try {
+          controller.close();
+        } catch {
+          // Already closed
+        }
       }
     },
   });

@@ -1,4 +1,4 @@
-import { getGuideBySlug, saveGeneratedGuide } from '@/lib/store';
+import { deleteGeneratedGuide, getGuideBySlug, saveGeneratedGuide } from '@/lib/store';
 import {
   AgentProgressEvent,
   DifficultyTier,
@@ -7,9 +7,10 @@ import {
 } from '@/lib/types';
 
 interface ProbeResult {
+  domainReachable: boolean;
   website: string;
-  developerPortalUrl: string;
-  docsUrl: string;
+  developerPortalUrl?: string;
+  docsUrl?: string;
   authorizationUrl?: string;
   tokenUrl?: string;
   discoveryUrl?: string;
@@ -18,6 +19,33 @@ interface ProbeResult {
   evidence: EvidenceItem[];
   extractedText: string;
 }
+
+const GENERIC_NON_APP_TERMS = new Set([
+  'crm',
+  'erp',
+  'email',
+  'mail',
+  'chat',
+  'calendar',
+  'database',
+  'db',
+  'api',
+  'oauth',
+  'app',
+  'apps',
+  'test',
+  'testing',
+  'hello',
+  'world',
+  'asdf',
+  'qwerty',
+  'foo',
+  'bar',
+  'example',
+  'none',
+  'null',
+  'undefined',
+]);
 
 function slugify(input: string): string {
   return input
@@ -42,9 +70,11 @@ function parseTarget(query: string): {
   name: string;
   slug: string;
   candidateDomains: string[];
+  isUrl: boolean;
 } {
   const trimmed = query.trim();
-  const isUrl = /^https?:\/\//i.test(trimmed) || /^[a-z0-9-]+\.[a-z]{2,}/i.test(trimmed);
+  const isUrl =
+    /^https?:\/\//i.test(trimmed) || /^[a-z0-9-]+\.[a-z]{2,}/i.test(trimmed);
 
   if (isUrl) {
     const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -56,6 +86,7 @@ function parseTarget(query: string): {
         name: toTitleCase(slug),
         slug,
         candidateDomains: [host],
+        isUrl: true,
       };
     } catch {
       // fall through
@@ -68,20 +99,33 @@ function parseTarget(query: string): {
     name: trimmed.length <= 24 ? toTitleCase(slug) : trimmed,
     slug,
     candidateDomains: [`${compact}.com`, `${compact}.app`, `${compact}.io`],
+    isUrl: false,
   };
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    throw new DOMException('Generation cancelled by user', 'AbortError');
+  }
 }
 
 async function fetchWithTimeout(
   url: string,
-  timeoutMs = 4500
+  timeoutMs = 4500,
+  signal?: AbortSignal
 ): Promise<Response | null> {
+  if (signal?.aborted) return null;
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'OAuthGuidebookAgent/1.0 (+https://github.com/lloydsebastian/oauth-guidebook)',
+        'User-Agent':
+          'OAuthGuidebookAgent/1.0 (+https://github.com/lloydsebastian/oauth-guidebook)',
         Accept: 'application/json, text/html;q=0.9, */*;q=0.8',
       },
       redirect: 'follow',
@@ -91,6 +135,7 @@ async function fetchWithTimeout(
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onParentAbort);
   }
 }
 
@@ -105,16 +150,20 @@ function stripHtml(html: string): string {
 
 async function probeDomain(
   candidateDomains: string[],
-  emit: (ev: AgentProgressEvent) => void
+  emit: (ev: AgentProgressEvent) => void,
+  signal?: AbortSignal
 ): Promise<ProbeResult> {
   const now = new Date().toISOString();
   const evidence: EvidenceItem[] = [];
   let activeDomain = candidateDomains[0];
+  let domainReachable = false;
 
   for (const domain of candidateDomains) {
-    const res = await fetchWithTimeout(`https://${domain}`);
+    throwIfAborted(signal);
+    const res = await fetchWithTimeout(`https://${domain}`, 4000, signal);
     if (res && res.status < 500) {
       activeDomain = domain;
+      domainReachable = true;
       evidence.push({
         sourceUrl: res.url || `https://${domain}`,
         type: 'portal_check',
@@ -125,6 +174,8 @@ async function probeDomain(
       break;
     }
   }
+
+  throwIfAborted(signal);
 
   emit({
     stage: 'probe',
@@ -151,8 +202,9 @@ async function probeDomain(
   for (const host of discoveryHosts) {
     if (discoveryUrl) break;
     for (const p of discoveryPaths) {
+      throwIfAborted(signal);
       const target = `${host}${p}`;
-      const res = await fetchWithTimeout(target, 3500);
+      const res = await fetchWithTimeout(target, 3500, signal);
       if (res && res.ok) {
         try {
           const data = (await res.json()) as Record<string, unknown>;
@@ -166,7 +218,9 @@ async function probeDomain(
                 ? data.authorization_endpoint
                 : undefined;
             tokenUrl =
-              typeof data.token_endpoint === 'string' ? data.token_endpoint : undefined;
+              typeof data.token_endpoint === 'string'
+                ? data.token_endpoint
+                : undefined;
             if (Array.isArray(data.code_challenge_methods_supported)) {
               pkceSupported = data.code_challenge_methods_supported.includes('S256');
             }
@@ -193,6 +247,8 @@ async function probeDomain(
     }
   }
 
+  throwIfAborted(signal);
+
   emit({
     stage: 'analyze',
     message: `Checking developer portal and documentation URLs for ${activeDomain}...`,
@@ -206,17 +262,16 @@ async function probeDomain(
     `https://${activeDomain}/docs`,
   ];
 
-  let developerPortalUrl = `https://developers.${activeDomain}`;
-  let docsUrl = `https://developers.${activeDomain}`;
+  let developerPortalUrl: string | undefined;
+  let docsUrl: string | undefined;
   const extractedChunks: string[] = [];
 
   for (const url of portalCandidates) {
-    const res = await fetchWithTimeout(url, 4000);
+    throwIfAborted(signal);
+    const res = await fetchWithTimeout(url, 4000, signal);
     if (res && res.ok) {
       const finalUrl = res.url || url;
-      if (developerPortalUrl.startsWith(`https://developers.${activeDomain}`) && url !== developerPortalUrl) {
-        developerPortalUrl = finalUrl;
-      }
+      if (!developerPortalUrl) developerPortalUrl = finalUrl;
       docsUrl = finalUrl;
       const html = await res.text();
       const text = stripHtml(html).slice(0, 3500);
@@ -233,6 +288,7 @@ async function probeDomain(
   }
 
   return {
+    domainReachable,
     website: `https://${activeDomain}`,
     developerPortalUrl,
     docsUrl,
@@ -249,18 +305,25 @@ async function probeDomain(
 async function synthesizeWithLlm(
   name: string,
   slug: string,
-  probe: ProbeResult
-): Promise<OAuthGuide | null> {
+  probe: ProbeResult,
+  signal?: AbortSignal
+): Promise<{ guide?: OAuthGuide; notFoundReason?: string } | null> {
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
   if (!geminiKey && !openaiKey) return null;
 
+  throwIfAborted(signal);
+
   const prompt = `You are an OAuth integration researcher helping an AI agent developer understand how to set up and launch an OAuth app for "${name}".
 
-Live probe findings (ONLY treat these URLs as verified; do not invent verification):
-- Website: ${probe.website}
-- Developer Portal: ${probe.developerPortalUrl}
-- Docs URL: ${probe.docsUrl}
+First, check if "${name}" is a real software product/service that offers a developer OAuth 2.0 integration.
+If "${name}" is NOT a real app/service (e.g., a generic category like "crm", gibberish, or a product with no public OAuth developer platform), return ONLY:
+{"notFound": true, "reason": "Clear 1-sentence explanation of why no OAuth guide can be generated for this query."}
+
+Otherwise, use these live probe findings (ONLY treat these URLs as verified; do not invent verification):
+- Website: ${probe.website} (reachable: ${probe.domainReachable})
+- Developer Portal: ${probe.developerPortalUrl ?? 'Not found'}
+- Docs URL: ${probe.docsUrl ?? 'Not found'}
 - Discovery URL: ${probe.discoveryUrl ?? 'Not found at standard .well-known paths'}
 - Authorization URL: ${probe.authorizationUrl ?? 'Not discovered via .well-known'}
 - Token URL: ${probe.tokenUrl ?? 'Not discovered via .well-known'}
@@ -270,7 +333,10 @@ Live probe findings (ONLY treat these URLs as verified; do not invent verificati
 
 Return ONLY valid JSON matching this TypeScript shape:
 {
+  "notFound": false,
   "category": string,
+  "developerPortalUrl": string,
+  "docsUrl": string,
   "difficulty": "easy" | "moderate" | "hard" | "enterprise",
   "setupTimeEstimate": string,
   "approvalWaitEstimate": string,
@@ -299,6 +365,7 @@ Return ONLY valid JSON matching this TypeScript shape:
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
         {
           method: 'POST',
+          signal,
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
@@ -313,6 +380,7 @@ Return ONLY valid JSON matching this TypeScript shape:
     } else if (openaiKey) {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
+        signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${openaiKey}`,
@@ -331,15 +399,24 @@ Return ONLY valid JSON matching this TypeScript shape:
 
     if (!rawJsonText) return null;
     const parsed = JSON.parse(rawJsonText);
-    const now = new Date().toISOString();
 
-    return {
+    if (parsed.notFound) {
+      return {
+        notFoundReason:
+          parsed.reason ||
+          `"${name}" does not appear to be a supported app with a public OAuth 2.0 integration.`,
+      };
+    }
+
+    const now = new Date().toISOString();
+    const guide: OAuthGuide = {
       slug,
       name,
       category: parsed.category || 'SaaS / API',
       website: probe.website,
-      developerPortalUrl: probe.developerPortalUrl,
-      docsUrl: probe.docsUrl,
+      developerPortalUrl:
+        probe.developerPortalUrl || parsed.developerPortalUrl || probe.website,
+      docsUrl: probe.docsUrl || parsed.docsUrl || probe.website,
       difficulty: (['easy', 'moderate', 'hard', 'enterprise'].includes(parsed.difficulty)
         ? parsed.difficulty
         : 'moderate') as DifficultyTier,
@@ -371,7 +448,10 @@ Return ONLY valid JSON matching this TypeScript shape:
       createdAt: now,
       updatedAt: now,
     };
-  } catch {
+
+    return { guide };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
     return null;
   }
 }
@@ -383,6 +463,8 @@ function buildProbeOnlyGuide(
 ): OAuthGuide {
   const now = new Date().toISOString();
   const hasDiscovery = Boolean(probe.discoveryUrl);
+  const portalUrl = probe.developerPortalUrl || probe.docsUrl || probe.website;
+  const docsUrl = probe.docsUrl || probe.developerPortalUrl || probe.website;
   const mentionsReview = /review|approval|marketplace|verify|verification/i.test(
     probe.extractedText
   );
@@ -394,8 +476,8 @@ function buildProbeOnlyGuide(
     name,
     category: 'Live Researched App',
     website: probe.website,
-    developerPortalUrl: probe.developerPortalUrl,
-    docsUrl: probe.docsUrl,
+    developerPortalUrl: portalUrl,
+    docsUrl,
     difficulty,
     setupTimeEstimate: '15–30 minutes (estimated)',
     approvalWaitEstimate: mentionsReview
@@ -405,7 +487,7 @@ function buildProbeOnlyGuide(
     summary: `Live-generated OAuth guide for ${name} built from automated HTTP discovery and developer portal checks.`,
     tldr: hasDiscovery
       ? `${name} exposes a live OAuth/OIDC discovery endpoint (${probe.discoveryUrl}), making endpoint configuration straightforward.`
-      : `${name} did not expose a standard .well-known OAuth discovery endpoint; check ${probe.developerPortalUrl} for manual authorize/token URLs.`,
+      : `${name} developer docs are reachable at ${docsUrl}, though no standard .well-known OAuth discovery endpoint was found.`,
     oauthEndpoints: {
       authorizationUrl: probe.authorizationUrl,
       tokenUrl: probe.tokenUrl,
@@ -428,7 +510,7 @@ function buildProbeOnlyGuide(
         severity: 'medium',
         detail:
           'Public HTTP probes cannot log into the provider’s developer console to inspect exact app review forms, test-user caps, or restricted scope tiers.',
-        mitigation: `Open ${probe.developerPortalUrl} to verify whether public distribution requires a review queue or business verification.`,
+        mitigation: `Open ${portalUrl} to verify whether public distribution requires a review queue or business verification.`,
       },
     ],
     setupSteps: [
@@ -436,8 +518,8 @@ function buildProbeOnlyGuide(
         step: 1,
         title: `Open ${name} Developer Portal`,
         owner: 'human',
-        detail: `Sign in to ${probe.developerPortalUrl} and locate OAuth / App registration settings.`,
-        actionUrl: probe.developerPortalUrl,
+        detail: `Sign in to ${portalUrl} and locate OAuth / App registration settings.`,
+        actionUrl: portalUrl,
       },
       {
         step: 2,
@@ -452,7 +534,7 @@ function buildProbeOnlyGuide(
         owner: 'agent',
         detail: hasDiscovery
           ? `Use discovered endpoints (${probe.authorizationUrl ?? 'see discovery URL'}) and test authorization code exchange.`
-          : `Extract authorize and token URLs from ${probe.docsUrl} and test token exchange.`,
+          : `Extract authorize and token URLs from ${docsUrl} and test token exchange.`,
       },
     ],
     agentVsHuman: {
@@ -461,7 +543,7 @@ function buildProbeOnlyGuide(
         'Generate OAuth authorization URLs and token exchange boilerplate.',
       ],
       humanMustDo: [
-        `Log into ${probe.developerPortalUrl} to create the OAuth app and copy Client ID / Secret.`,
+        `Log into ${portalUrl} to create the OAuth app and copy Client ID / Secret.`,
         'Complete any required app review, demo video, or business verification.',
       ],
     },
@@ -470,7 +552,9 @@ function buildProbeOnlyGuide(
       'Exact approval wait time and restricted-scope policies require authenticated portal inspection or LLM doc synthesis.',
       ...(hasDiscovery
         ? []
-        : ['Authorization and token URLs were not exposed at standard .well-known endpoints.']),
+        : [
+            'Authorization and token URLs were not exposed at standard .well-known endpoints.',
+          ]),
     ],
     generatedBy: 'live_agent_probe',
     createdAt: now,
@@ -480,9 +564,16 @@ function buildProbeOnlyGuide(
 
 export async function runLiveOAuthResearch(
   query: string,
-  emit: (ev: AgentProgressEvent) => void
+  emit: (ev: AgentProgressEvent) => void,
+  signal?: AbortSignal
 ): Promise<OAuthGuide> {
-  const { name, slug, candidateDomains } = parseTarget(query);
+  const { name, slug, candidateDomains, isUrl } = parseTarget(query);
+
+  if (!slug || slug.length < 2 || (!isUrl && GENERIC_NON_APP_TERMS.has(slug))) {
+    throw new Error(
+      `"${query.trim()}" looks like a generic term rather than a specific app. Try an app name (e.g., HubSpot, Linear, Salesforce) or a website URL.`
+    );
+  }
 
   emit({
     stage: 'discover',
@@ -497,18 +588,48 @@ export async function runLiveOAuthResearch(
     });
   }
 
-  const probe = await probeDomain(candidateDomains, emit);
+  const probe = await probeDomain(candidateDomains, emit, signal);
+  throwIfAborted(signal);
+
+  const hasLlmKey = Boolean(
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY
+  );
+
+  // If neither an OAuth discovery endpoint nor a developer portal/docs page was found,
+  // and we don't even have a reachable domain (or no LLM key to evaluate), fail honestly.
+  if (!probe.domainReachable && !probe.discoveryUrl && !probe.developerPortalUrl) {
+    throw new Error(
+      `Could not reach "${name}" or find any OAuth documentation. Check the spelling or paste the app's website URL.`
+    );
+  }
+
+  if (!hasLlmKey && !probe.discoveryUrl && !probe.developerPortalUrl) {
+    throw new Error(
+      `No public OAuth discovery endpoint or developer portal was found for "${name}". Try providing the direct developer docs URL or enable GEMINI_API_KEY.`
+    );
+  }
 
   emit({
     stage: 'synthesize',
-    message:
-      process.env.GEMINI_API_KEY || process.env.OPENAI_API_KEY
-        ? `Synthesizing guide for ${name} using LLM + live probe evidence...`
-        : `Synthesizing guide for ${name} from live HTTP probes (No-Key Probe Mode)...`,
+    message: hasLlmKey
+      ? `Synthesizing guide for ${name} using LLM + live probe evidence...`
+      : `Synthesizing guide for ${name} from live HTTP probes (No-Key Probe Mode)...`,
   });
 
-  const llmGuide = await synthesizeWithLlm(name, slug, probe);
-  const finalGuide = llmGuide ?? buildProbeOnlyGuide(name, slug, probe);
+  const llmResult = await synthesizeWithLlm(name, slug, probe, signal);
+  throwIfAborted(signal);
+
+  if (llmResult?.notFoundReason) {
+    throw new Error(llmResult.notFoundReason);
+  }
+
+  const finalGuide = llmResult?.guide ?? buildProbeOnlyGuide(name, slug, probe);
+
+  // Final abort check before persisting
+  if (signal?.aborted) {
+    deleteGeneratedGuide(finalGuide.slug);
+    throw new DOMException('Generation cancelled by user', 'AbortError');
+  }
 
   saveGeneratedGuide(finalGuide);
 

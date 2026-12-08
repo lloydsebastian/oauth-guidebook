@@ -58,3 +58,26 @@ export function saveGeneratedGuide(guide: OAuthGuide): OAuthGuide {
   fs.writeFileSync(file, JSON.stringify(updated, null, 2), 'utf-8');
   return guide;
 }
+
+export function deleteGeneratedGuide(slug: string): boolean {
+  const normalized = slug.toLowerCase().trim();
+  let removed = false;
+  for (const file of [DATA_FILE, TMP_DATA_FILE]) {
+    try {
+      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
+        const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf-8');
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const filtered = parsed.filter((g) => g.slug !== normalized);
+          if (filtered.length !== parsed.length) {
+            fs.writeFileSync(file, JSON.stringify(filtered, null, 2), 'utf-8');
+            removed = true;
+          }
+        }
+      }
+    } catch {
+      // Ignore unreadable/readonly file
+    }
+  }
+  return removed;
+}

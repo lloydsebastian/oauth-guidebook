@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -11,6 +11,7 @@ import {
   Sparkles,
   Terminal,
   Wrench,
+  X,
 } from 'lucide-react';
 import { AgentProgressEvent, DifficultyTier, OAuthGuide } from '@/lib/types';
 import { DifficultyBadge } from '@/components/GuideBadges';
@@ -25,6 +26,8 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
   const [isGenerating, setIsGenerating] = useState(false);
   const [events, setEvents] = useState<AgentProgressEvent[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const cancelledRef = useRef(false);
 
   const filteredGuides = useMemo(() => {
     const q = search.toLowerCase().trim();
@@ -40,9 +43,27 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
     });
   }, [guides, search, difficultyFilter]);
 
+  function handleCancel() {
+    cancelledRef.current = true;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsGenerating(false);
+    setEvents((prev) => [
+      ...prev,
+      {
+        stage: 'error',
+        message: 'Generation cancelled by user — guide was not saved.',
+      },
+    ]);
+  }
+
   async function handleGenerate(targetQuery?: string) {
     const input = (targetQuery ?? appQuery).trim();
     if (!input || isGenerating) return;
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    cancelledRef.current = false;
 
     setAppQuery(input);
     setIsGenerating(true);
@@ -54,6 +75,7 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: input }),
+        signal: controller.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -67,6 +89,8 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (cancelledRef.current) break;
+
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
@@ -82,6 +106,13 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
 
           if (event.stage === 'done' && event.guide) {
             const newGuide = event.guide;
+            if (cancelledRef.current) {
+              // If user clicked Cancel right as the final chunk arrived, ensure it's deleted.
+              await fetch(`/api/guides/${encodeURIComponent(newGuide.slug)}`, {
+                method: 'DELETE',
+              }).catch(() => {});
+              return;
+            }
             setGuides((prev) => [
               newGuide,
               ...prev.filter((g) => g.slug !== newGuide.slug),
@@ -91,8 +122,12 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
         }
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to generate guide');
     } finally {
+      abortControllerRef.current = null;
       setIsGenerating(false);
     }
   }
@@ -157,6 +192,16 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
               </>
             )}
           </button>
+          {isGenerating && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+            >
+              <X className="h-4 w-4" />
+              Cancel
+            </button>
+          )}
         </form>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
