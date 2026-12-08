@@ -126,10 +126,14 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
               }).catch(() => {});
               return;
             }
-            setGuides((prev) => [
-              newGuide,
-              ...prev.filter((g) => g.slug !== newGuide.slug),
-            ]);
+            setGuides((prev) =>
+              [newGuide, ...prev.filter((g) => g.slug !== newGuide.slug)].sort(
+                (a, b) =>
+                  a.name.localeCompare(b.name, undefined, {
+                    sensitivity: 'base',
+                  })
+              )
+            );
             router.push(`/apps/${newGuide.slug}`);
           }
         }

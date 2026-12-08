@@ -43,7 +43,9 @@ export function getAllGuides(): OAuthGuide[] {
   for (const g of generated) {
     bySlug.set(g.slug, g);
   }
-  return Array.from(bySlug.values());
+  return Array.from(bySlug.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  );
 }
 
 export function getGuideBySlug(slug: string): OAuthGuide | undefined {
