@@ -22,8 +22,8 @@ function resolveDataFile(): string {
 export function readGeneratedGuides(): OAuthGuide[] {
   for (const file of [DATA_FILE, TMP_DATA_FILE]) {
     try {
-      if (fs.existsSync(file)) {
-        const raw = fs.readFileSync(file, 'utf-8');
+      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
+        const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf-8');
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) return parsed;
       }
