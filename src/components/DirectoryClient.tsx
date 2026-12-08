@@ -10,6 +10,7 @@ import {
   Search,
   Sparkles,
   Terminal,
+  Trash2,
   Wrench,
   X,
 } from 'lucide-react';
@@ -42,6 +43,18 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
       return matchesDiff && matchesQuery;
     });
   }, [guides, search, difficultyFilter]);
+
+  async function handleRemoveGuide(
+    e: React.MouseEvent,
+    slug: string
+  ) {
+    e.preventDefault();
+    e.stopPropagation();
+    await fetch(`/api/guides/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+    setGuides((prev) => prev.filter((g) => g.slug !== slug));
+  }
 
   function handleCancel() {
     cancelledRef.current = true;
@@ -334,9 +347,20 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
                   <Clock className="h-3.5 w-3.5 text-slate-400" />
                   <span className="truncate">Wait: {guide.approvalWaitEstimate}</span>
                 </div>
-                <div className="flex items-center justify-between pt-1 font-semibold text-indigo-600">
-                  <span>View shareable guide</span>
-                  <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+                <div className="flex items-center justify-between pt-1">
+                  <span className="inline-flex items-center gap-1 font-semibold text-indigo-600">
+                    View shareable guide
+                    <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => handleRemoveGuide(e, guide.slug)}
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
+                    title={`Remove ${guide.name}`}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Remove
+                  </button>
                 </div>
               </div>
             </Link>

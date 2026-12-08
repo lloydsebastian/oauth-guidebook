@@ -1,11 +1,14 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Share2, Terminal } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { Check, Copy, Share2, Terminal, Trash2 } from 'lucide-react';
 
 export function ShareAndMcpBar({ slug, name }: { slug: string; name: string }) {
+  const router = useRouter();
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedMcp, setCopiedMcp] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const copyShareUrl = async () => {
     const url = `${window.location.origin}/apps/${slug}`;
@@ -26,6 +29,20 @@ export function ShareAndMcpBar({ slug, name }: { slug: string; name: string }) {
     await navigator.clipboard.writeText(snippet);
     setCopiedMcp(true);
     setTimeout(() => setCopiedMcp(false), 2000);
+  };
+
+  const removeGuide = async () => {
+    if (removing) return;
+    setRemoving(true);
+    try {
+      await fetch(`/api/guides/${encodeURIComponent(slug)}`, {
+        method: 'DELETE',
+      });
+      router.push('/');
+      router.refresh();
+    } finally {
+      setRemoving(false);
+    }
   };
 
   return (
@@ -66,6 +83,17 @@ export function ShareAndMcpBar({ slug, name }: { slug: string; name: string }) {
             <Copy className="h-3 w-3 opacity-70" />
           </>
         )}
+      </button>
+
+      <button
+        type="button"
+        onClick={removeGuide}
+        disabled={removing}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+        title="Remove this guide"
+      >
+        <Trash2 className="h-3.5 w-3.5" />
+        {removing ? 'Removing...' : 'Remove'}
       </button>
     </div>
   );
