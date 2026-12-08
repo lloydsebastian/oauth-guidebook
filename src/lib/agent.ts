@@ -149,22 +149,7 @@ Otherwise return ONLY valid JSON:
   try {
     let raw = '';
     if (geminiKey) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-        {
-          method: 'POST',
-          signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      }
+      raw = await callGeminiWithFallback(prompt, geminiKey, signal, 512);
     } else if (openaiKey) {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -201,6 +186,7 @@ Otherwise return ONLY valid JSON:
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    console.error('LLM synthesis failed:', err);
     return null;
   }
 }
@@ -248,6 +234,106 @@ function stripHtml(html: string): string {
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function extractOAuthDocLinks(html: string, baseUrl: string): string[] {
+  const links: string[] = [];
+  const seen = new Set<string>();
+  const regex = /<a\s+[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(html)) !== null) {
+    const href = match[1].trim();
+    const label = stripHtml(match[2]).toLowerCase();
+    const combined = `${href.toLowerCase()} ${label}`;
+
+    if (
+      /oauth|openid|authorize|authentication|token|login|quickstart|getting-started|bots/i.test(
+        combined
+      )
+    ) {
+      try {
+        const resolved = new URL(href, baseUrl).toString();
+        if (
+          resolved.startsWith('http') &&
+          resolved !== baseUrl &&
+          !seen.has(resolved)
+        ) {
+          seen.add(resolved);
+          links.push(resolved);
+          if (links.length >= 3) break;
+        }
+      } catch {
+        // Ignore invalid URL
+      }
+    }
+  }
+  return links;
+}
+
+function stripJsonFences(text: string): string {
+  return text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .replace(/:\s*undefined\b/g, ': null')
+    .trim();
+}
+
+async function callGeminiWithFallback(
+  prompt: string,
+  geminiKey: string,
+  signal?: AbortSignal,
+  maxOutputTokens = 4096
+): Promise<string> {
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  for (const model of models) {
+    throwIfAborted(signal);
+    const body =
+      model === 'gemini-2.5-flash'
+        ? {
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              maxOutputTokens,
+              thinkingConfig: { thinkingBudget: 0 },
+            },
+          }
+        : {
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: {
+              responseMimeType: 'application/json',
+              maxOutputTokens,
+            },
+          };
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
+      {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }
+    );
+
+    if (res.ok) {
+      const data = await res.json();
+      const parts = data?.candidates?.[0]?.content?.parts as
+        | Array<{ text?: string; thought?: boolean }>
+        | undefined;
+      const text =
+        parts?.find((p) => !p.thought && typeof p.text === 'string')?.text ??
+        parts?.[0]?.text ??
+        '';
+      if (text) return text;
+    } else {
+      const errText = await res.text().catch(() => '');
+      console.error(`Gemini (${model}) error:`, res.status, errText.slice(0, 200));
+      if (res.status !== 503 && res.status !== 429) break;
+    }
+  }
+  return '';
 }
 
 async function probeDomain(
@@ -378,6 +464,7 @@ async function probeDomain(
   let developerPortalUrl: string | undefined;
   let docsUrl: string | undefined;
   const extractedChunks: string[] = [];
+  const discoveredDocLinks: string[] = [];
 
   for (const url of portalCandidates) {
     throwIfAborted(signal);
@@ -404,8 +491,9 @@ async function probeDomain(
       if (!developerPortalUrl) developerPortalUrl = finalUrl;
       docsUrl = finalUrl;
       const html = await res.text();
-      const text = stripHtml(html).slice(0, 3500);
+      const text = stripHtml(html).slice(0, 3000);
       extractedChunks.push(`Source ${finalUrl}: ${text}`);
+      discoveredDocLinks.push(...extractOAuthDocLinks(html, finalUrl));
       addEvidence({
         sourceUrl: finalUrl,
         type: 'official_docs',
@@ -414,6 +502,28 @@ async function probeDomain(
         checkedAt: now,
       });
       if (extractedChunks.length >= 2) break;
+    }
+  }
+
+  // Follow up to 2 specific OAuth/Auth doc links discovered on the portal page
+  for (const docLink of discoveredDocLinks.slice(0, 2)) {
+    throwIfAborted(signal);
+    const res = await fetchWithTimeout(docLink, 4000, signal);
+    if (res && res.ok) {
+      const finalUrl = res.url || docLink;
+      docsUrl = finalUrl;
+      const html = await res.text();
+      const text = stripHtml(html).slice(0, 4000);
+      if (text.length > 150) {
+        extractedChunks.push(`OAuth Doc ${finalUrl}: ${text}`);
+        addEvidence({
+          sourceUrl: finalUrl,
+          type: 'official_docs',
+          status: 'verified',
+          note: `OAuth documentation page fetched live (HTTP ${res.status}).`,
+          checkedAt: now,
+        });
+      }
     }
   }
 
@@ -444,13 +554,20 @@ async function synthesizeWithLlm(
 
   throwIfAborted(signal);
 
-  const prompt = `You are an OAuth integration researcher helping an AI agent developer understand how to set up and launch an OAuth app for "${name}".
+  const prompt = `You are a senior integrations engineer writing an end-to-end, developer-ready OAuth setup & approval guide for "${name}" so an AI agent builder can follow it without guessing.
 
-First, check if "${name}" is a real software product/service that offers a developer OAuth 2.0 integration.
-If "${name}" is NOT a real app/service (e.g., a generic category like "crm", gibberish, or a product with no public OAuth developer platform), return ONLY:
-{"notFound": true, "reason": "Clear 1-sentence explanation of why no OAuth guide can be generated for this query."}
+First, check if "${name}" is a real software product/service that offers a developer integration (OAuth 2.0, OIDC, or an app/bot login flow like Telegram Login Widget / BotFather).
+If "${name}" is NOT a real app/service (e.g., a generic category like "crm", gibberish, or has no developer integration), return ONLY:
+{"notFound": true, "reason": "Clear 1-sentence explanation of why no guide can be generated for this query."}
 
-Otherwise, use these live probe findings (ONLY treat these URLs as verified; do not invent verification):
+Otherwise, carefully read the live probe & fetched documentation below and write SPECIFIC, NON-GENERIC, END-TO-END instructions:
+- Mention exact developer portal menu paths, commands, or tabs (e.g. "OAuth2 → General", "BotFather /newbot & /setdomain", "App Manifest").
+- Name the exact credentials generated (Client ID, Client Secret, Bot Token, etc.) and exact redirect URI / HTTPS / localhost rules.
+- Explain the exact authorization request parameters, token exchange format (e.g., form-urlencoded vs Basic Auth, PKCE S256, refresh token rotation/expiry), and any non-OAuth quirks (e.g., if Telegram uses Login Widget + HMAC instead of standard OAuth2).
+- Provide 5 to 7 concrete, sequential setupSteps from account creation through live token verification and production app review.
+- ONLY treat the probed URLs below as verified evidence; put anything you inferred or couldn't test without logging in under "uncertainties".
+
+Live probe & fetched documentation:
 - Website: ${probe.website} (reachable: ${probe.domainReachable})
 - Developer Portal: ${probe.developerPortalUrl ?? 'Not found'}
 - Docs URL: ${probe.docsUrl ?? 'Not found'}
@@ -459,7 +576,8 @@ Otherwise, use these live probe findings (ONLY treat these URLs as verified; do 
 - Token URL: ${probe.tokenUrl ?? 'Not discovered via .well-known'}
 - PKCE Supported: ${probe.pkceSupported ?? 'Unknown'}
 - Sample Scopes: ${probe.sampleScopes.join(', ') || 'None discovered'}
-- Extracted Portal Text: ${probe.extractedText.slice(0, 4000) || 'No portal HTML text extracted'}
+- Extracted Portal & OAuth Docs Text:
+${probe.extractedText.slice(0, 7500) || 'No portal HTML text extracted'}
 
 Return ONLY valid JSON matching this TypeScript shape:
 {
@@ -474,9 +592,9 @@ Return ONLY valid JSON matching this TypeScript shape:
   "summary": string,
   "tldr": string,
   "oauthEndpoints": {
-    "authorizationUrl": string,
-    "tokenUrl": string,
-    "discoveryUrl": string | undefined,
+    "authorizationUrl": string | null,
+    "tokenUrl": string | null,
+    "discoveryUrl": string | null,
     "pkceSupported": boolean,
     "refreshTokens": boolean
   },
@@ -491,22 +609,7 @@ Return ONLY valid JSON matching this TypeScript shape:
   try {
     let rawJsonText = '';
     if (geminiKey) {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
-        {
-          method: 'POST',
-          signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: 'application/json' },
-          }),
-        }
-      );
-      if (res.ok) {
-        const data = await res.json();
-        rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-      }
+      rawJsonText = await callGeminiWithFallback(prompt, geminiKey, signal, 4096);
     } else if (openaiKey) {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -524,11 +627,13 @@ Return ONLY valid JSON matching this TypeScript shape:
       if (res.ok) {
         const data = await res.json();
         rawJsonText = data?.choices?.[0]?.message?.content ?? '';
+      } else {
+        console.error('OpenAI synthesis error:', res.status, await res.text());
       }
     }
 
     if (!rawJsonText) return null;
-    const parsed = JSON.parse(rawJsonText);
+    const parsed = JSON.parse(stripJsonFences(rawJsonText));
 
     if (parsed.notFound) {
       return {
@@ -558,9 +663,10 @@ Return ONLY valid JSON matching this TypeScript shape:
       tldr: parsed.tldr || `Live-researched OAuth guide for ${name}.`,
       oauthEndpoints: {
         authorizationUrl:
-          probe.authorizationUrl || parsed.oauthEndpoints?.authorizationUrl,
-        tokenUrl: probe.tokenUrl || parsed.oauthEndpoints?.tokenUrl,
-        discoveryUrl: probe.discoveryUrl || parsed.oauthEndpoints?.discoveryUrl,
+          probe.authorizationUrl || parsed.oauthEndpoints?.authorizationUrl || undefined,
+        tokenUrl: probe.tokenUrl || parsed.oauthEndpoints?.tokenUrl || undefined,
+        discoveryUrl:
+          probe.discoveryUrl || parsed.oauthEndpoints?.discoveryUrl || undefined,
         pkceSupported: probe.pkceSupported ?? parsed.oauthEndpoints?.pkceSupported,
         refreshTokens: parsed.oauthEndpoints?.refreshTokens,
       },
@@ -582,6 +688,7 @@ Return ONLY valid JSON matching this TypeScript shape:
     return { guide };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    console.error('LLM synthesis failed:', err);
     return null;
   }
 }
