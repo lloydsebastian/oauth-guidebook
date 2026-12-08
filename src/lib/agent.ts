@@ -66,6 +66,23 @@ function toTitleCase(slug: string): string {
     .join(' ');
 }
 
+const KNOWN_APP_DOMAINS: Record<string, string[]> = {
+  telegram: ['telegram.org', 'core.telegram.org'],
+  linear: ['linear.app'],
+  notion: ['notion.so'],
+  twitch: ['twitch.tv'],
+  zoom: ['zoom.us'],
+  atlassian: ['atlassian.com'],
+  jira: ['atlassian.com'],
+  confluence: ['atlassian.com'],
+  salesforce: ['salesforce.com'],
+  airtable: ['airtable.com'],
+  figma: ['figma.com'],
+  discord: ['discord.com'],
+  stripe: ['stripe.com'],
+  dropbox: ['dropbox.com'],
+};
+
 function parseTarget(query: string): {
   name: string;
   slug: string;
@@ -95,12 +112,97 @@ function parseTarget(query: string): {
 
   const slug = slugify(trimmed);
   const compact = slug.replace(/-/g, '');
+  const known = KNOWN_APP_DOMAINS[slug];
   return {
     name: trimmed.length <= 24 ? toTitleCase(slug) : trimmed,
     slug,
-    candidateDomains: [`${compact}.com`, `${compact}.app`, `${compact}.io`],
+    candidateDomains: known ?? [
+      `${compact}.com`,
+      `${compact}.org`,
+      `${compact}.app`,
+      `${compact}.io`,
+      `${compact}.dev`,
+    ],
     isUrl: false,
   };
+}
+
+async function resolveTargetWithLlm(
+  query: string,
+  signal?: AbortSignal
+): Promise<{
+  name?: string;
+  domains?: string[];
+  docsUrl?: string;
+  notFoundReason?: string;
+} | null> {
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!geminiKey && !openaiKey) return null;
+
+  const prompt = `Identify the official software product or online service for the user query: "${query}".
+If this is NOT a real software product/service (e.g. gibberish or a generic word), return:
+{"notFound": true, "reason": "Brief explanation."}
+Otherwise return ONLY valid JSON:
+{"notFound": false, "name": "Official App Name", "domain": "official-domain.com", "docsUrl": "https://official-developer-docs-url"}`;
+
+  try {
+    let raw = '';
+    if (geminiKey) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${geminiKey}`,
+        {
+          method: 'POST',
+          signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json' },
+          }),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        raw = data?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
+      }
+    } else if (openaiKey) {
+      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        signal,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openaiKey}`,
+        },
+        body: JSON.stringify({
+          model: 'gpt-4o-mini',
+          response_format: { type: 'json_object' },
+          messages: [{ role: 'user', content: prompt }],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        raw = data?.choices?.[0]?.message?.content ?? '';
+      }
+    }
+
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed.notFound) {
+      return { notFoundReason: parsed.reason || `"${query}" is not a recognized app.` };
+    }
+    const domain =
+      typeof parsed.domain === 'string'
+        ? parsed.domain.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0]
+        : undefined;
+    return {
+      name: typeof parsed.name === 'string' ? parsed.name : undefined,
+      domains: domain ? [domain] : undefined,
+      docsUrl: typeof parsed.docsUrl === 'string' ? parsed.docsUrl : undefined,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    return null;
+  }
 }
 
 function throwIfAborted(signal?: AbortSignal) {
@@ -151,10 +253,19 @@ function stripHtml(html: string): string {
 async function probeDomain(
   candidateDomains: string[],
   emit: (ev: AgentProgressEvent) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  hintDocsUrl?: string
 ): Promise<ProbeResult> {
   const now = new Date().toISOString();
   const evidence: EvidenceItem[] = [];
+  const seenEvidence = new Set<string>();
+  const addEvidence = (item: EvidenceItem) => {
+    const key = `${item.type}:${item.sourceUrl}`;
+    if (seenEvidence.has(key)) return;
+    seenEvidence.add(key);
+    evidence.push(item);
+  };
+
   let activeDomain = candidateDomains[0];
   let domainReachable = false;
 
@@ -164,7 +275,7 @@ async function probeDomain(
     if (res && res.status < 500) {
       activeDomain = domain;
       domainReachable = true;
-      evidence.push({
+      addEvidence({
         sourceUrl: res.url || `https://${domain}`,
         type: 'portal_check',
         status: 'verified',
@@ -229,7 +340,7 @@ async function probeDomain(
                 .filter((s): s is string => typeof s === 'string')
                 .slice(0, 6);
             }
-            evidence.push({
+            addEvidence({
               sourceUrl: target,
               type: 'live_probe',
               status: 'verified',
@@ -255,6 +366,8 @@ async function probeDomain(
   });
 
   const portalCandidates = [
+    ...(hintDocsUrl ? [hintDocsUrl] : []),
+    `https://core.${activeDomain}`,
     `https://developers.${activeDomain}`,
     `https://developer.${activeDomain}`,
     `https://api.${activeDomain}/docs`,
@@ -271,12 +384,29 @@ async function probeDomain(
     const res = await fetchWithTimeout(url, 4000, signal);
     if (res && res.ok) {
       const finalUrl = res.url || url;
+      try {
+        const reqPath = new URL(url).pathname;
+        const finalObj = new URL(finalUrl);
+        // Ignore if a /developers or /docs path just redirected back to the marketing homepage
+        if (
+          (reqPath === '/developers' || reqPath === '/docs') &&
+          finalObj.pathname === '/' &&
+          !finalObj.hostname.startsWith('developers.') &&
+          !finalObj.hostname.startsWith('developer.') &&
+          !finalObj.hostname.startsWith('core.')
+        ) {
+          continue;
+        }
+      } catch {
+        // Ignore URL parse error
+      }
+
       if (!developerPortalUrl) developerPortalUrl = finalUrl;
       docsUrl = finalUrl;
       const html = await res.text();
       const text = stripHtml(html).slice(0, 3500);
       extractedChunks.push(`Source ${finalUrl}: ${text}`);
-      evidence.push({
+      addEvidence({
         sourceUrl: finalUrl,
         type: 'official_docs',
         status: 'verified',
@@ -567,7 +697,9 @@ export async function runLiveOAuthResearch(
   emit: (ev: AgentProgressEvent) => void,
   signal?: AbortSignal
 ): Promise<OAuthGuide> {
-  const { name, slug, candidateDomains, isUrl } = parseTarget(query);
+  const parsedTarget = parseTarget(query);
+  let { name, slug, candidateDomains } = parsedTarget;
+  const { isUrl } = parsedTarget;
 
   if (!slug || slug.length < 2 || (!isUrl && GENERIC_NON_APP_TERMS.has(slug))) {
     throw new Error(
@@ -575,9 +707,31 @@ export async function runLiveOAuthResearch(
     );
   }
 
+  let hintDocsUrl: string | undefined;
+  const hasLlmKey = Boolean(
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY
+  );
+
+  if (hasLlmKey && !isUrl) {
+    emit({
+      stage: 'discover',
+      message: `Resolving official domain & developer docs for "${name}"...`,
+    });
+    const resolved = await resolveTargetWithLlm(query.trim(), signal);
+    throwIfAborted(signal);
+    if (resolved?.notFoundReason) {
+      throw new Error(resolved.notFoundReason);
+    }
+    if (resolved?.name) name = resolved.name;
+    if (resolved?.domains?.length) {
+      candidateDomains = [...resolved.domains, ...candidateDomains];
+    }
+    hintDocsUrl = resolved?.docsUrl;
+  }
+
   emit({
     stage: 'discover',
-    message: `Resolving target "${name}" (${candidateDomains.join(', ')})...`,
+    message: `Resolving target "${name}" (${candidateDomains.slice(0, 3).join(', ')})...`,
   });
 
   const existing = getGuideBySlug(slug);
@@ -588,12 +742,8 @@ export async function runLiveOAuthResearch(
     });
   }
 
-  const probe = await probeDomain(candidateDomains, emit, signal);
+  const probe = await probeDomain(candidateDomains, emit, signal, hintDocsUrl);
   throwIfAborted(signal);
-
-  const hasLlmKey = Boolean(
-    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.OPENAI_API_KEY
-  );
 
   // If neither an OAuth discovery endpoint nor a developer portal/docs page was found,
   // and we don't even have a reachable domain (or no LLM key to evaluate), fail honestly.
