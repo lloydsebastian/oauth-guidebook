@@ -281,46 +281,61 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
       </section>
 
       {/* Guide Cards Grid */}
-      <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {filteredGuides.map((guide) => (
-          <Link
-            key={guide.slug}
-            href={`/apps/${guide.slug}`}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 hover:shadow-md"
-          >
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-500">
-                  {guide.category}
-                </span>
-                <DifficultyBadge difficulty={guide.difficulty} />
+      {filteredGuides.length === 0 ? (
+        <section className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+          <p className="text-sm font-semibold text-slate-800">
+            {guides.length === 0
+              ? 'No OAuth guides generated yet.'
+              : 'No guides match your current filter.'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {guides.length === 0
+              ? 'Enter an app name or URL above (for example: GitHub, Notion, Slack, Linear, or Google Workspace) to generate your first live guide.'
+              : 'Try clearing your search query or switching the difficulty filter.'}
+          </p>
+        </section>
+      ) : (
+        <section className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filteredGuides.map((guide) => (
+            <Link
+              key={guide.slug}
+              href={`/apps/${guide.slug}`}
+              className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 hover:shadow-md"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-500">
+                    {guide.category}
+                  </span>
+                  <DifficultyBadge difficulty={guide.difficulty} />
+                </div>
+
+                <h2 className="mt-3 text-lg font-bold text-slate-900 group-hover:text-indigo-700">
+                  {guide.name}
+                </h2>
+                <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-600">
+                  {guide.tldr}
+                </p>
               </div>
 
-              <h2 className="mt-3 text-lg font-bold text-slate-900 group-hover:text-indigo-700">
-                {guide.name}
-              </h2>
-              <p className="mt-1.5 line-clamp-3 text-xs leading-relaxed text-slate-600">
-                {guide.tldr}
-              </p>
-            </div>
-
-            <div className="mt-5 space-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
-              <div className="flex items-center gap-1.5">
-                <Wrench className="h-3.5 w-3.5 text-slate-400" />
-                <span>Setup: {guide.setupTimeEstimate}</span>
+              <div className="mt-5 space-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+                <div className="flex items-center gap-1.5">
+                  <Wrench className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Setup: {guide.setupTimeEstimate}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-slate-400" />
+                  <span className="truncate">Wait: {guide.approvalWaitEstimate}</span>
+                </div>
+                <div className="flex items-center justify-between pt-1 font-semibold text-indigo-600">
+                  <span>View shareable guide</span>
+                  <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
+                </div>
               </div>
-              <div className="flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-slate-400" />
-                <span className="truncate">Wait: {guide.approvalWaitEstimate}</span>
-              </div>
-              <div className="flex items-center justify-between pt-1 font-semibold text-indigo-600">
-                <span>View shareable guide</span>
-                <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
-              </div>
-            </div>
-          </Link>
-        ))}
-      </section>
+            </Link>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
