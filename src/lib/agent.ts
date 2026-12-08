@@ -149,7 +149,8 @@ Otherwise return ONLY valid JSON:
   try {
     let raw = '';
     if (geminiKey) {
-      raw = await callGeminiWithFallback(prompt, geminiKey, signal, 512);
+      const res = await callGeminiWithFallback(prompt, geminiKey, signal, 512);
+      raw = res.text;
     } else if (openaiKey) {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -285,9 +286,12 @@ async function callGeminiWithFallback(
   geminiKey: string,
   signal?: AbortSignal,
   maxOutputTokens = 4096
-): Promise<string> {
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-  for (const model of models) {
+): Promise<{ text: string; errorReason?: string }> {
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  let lastError = '';
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
     throwIfAborted(signal);
     const body =
       model === 'gemini-2.5-flash'
@@ -326,14 +330,19 @@ async function callGeminiWithFallback(
         parts?.find((p) => !p.thought && typeof p.text === 'string')?.text ??
         parts?.[0]?.text ??
         '';
-      if (text) return text;
+      if (text) return { text };
+      lastError = `Gemini (${model}) returned an empty response.`;
     } else {
       const errText = await res.text().catch(() => '');
+      lastError = `Gemini (${model}) returned HTTP ${res.status}.`;
       console.error(`Gemini (${model}) error:`, res.status, errText.slice(0, 200));
       if (res.status !== 503 && res.status !== 429) break;
+      if (i < models.length - 1) {
+        await new Promise((r) => setTimeout(r, 700));
+      }
     }
   }
-  return '';
+  return { text: '', errorReason: lastError || 'LLM synthesis did not return a response.' };
 }
 
 async function probeDomain(
@@ -547,10 +556,12 @@ async function synthesizeWithLlm(
   slug: string,
   probe: ProbeResult,
   signal?: AbortSignal
-): Promise<{ guide?: OAuthGuide; notFoundReason?: string } | null> {
+): Promise<{ guide?: OAuthGuide; notFoundReason?: string; errorReason?: string } | null> {
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
-  if (!geminiKey && !openaiKey) return null;
+  if (!geminiKey && !openaiKey) {
+    return { errorReason: 'No LLM API key (GEMINI_API_KEY or OPENAI_API_KEY) configured.' };
+  }
 
   throwIfAborted(signal);
 
@@ -608,8 +619,11 @@ Return ONLY valid JSON matching this TypeScript shape:
 
   try {
     let rawJsonText = '';
+    let errorReason: string | undefined;
     if (geminiKey) {
-      rawJsonText = await callGeminiWithFallback(prompt, geminiKey, signal, 4096);
+      const res = await callGeminiWithFallback(prompt, geminiKey, signal, 4096);
+      rawJsonText = res.text;
+      errorReason = res.errorReason;
     } else if (openaiKey) {
       const res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
@@ -628,11 +642,14 @@ Return ONLY valid JSON matching this TypeScript shape:
         const data = await res.json();
         rawJsonText = data?.choices?.[0]?.message?.content ?? '';
       } else {
+        errorReason = `OpenAI returned HTTP ${res.status}.`;
         console.error('OpenAI synthesis error:', res.status, await res.text());
       }
     }
 
-    if (!rawJsonText) return null;
+    if (!rawJsonText) {
+      return { errorReason: errorReason || 'LLM synthesis returned empty output.' };
+    }
     const parsed = JSON.parse(stripJsonFences(rawJsonText));
 
     if (parsed.notFound) {
@@ -689,14 +706,55 @@ Return ONLY valid JSON matching this TypeScript shape:
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
     console.error('LLM synthesis failed:', err);
-    return null;
+    return {
+      errorReason:
+        err instanceof Error
+          ? `LLM response parsing failed (${err.message}).`
+          : 'LLM synthesis failed unexpectedly.',
+    };
   }
+}
+
+async function buildDynamicFallbackNotice(
+  name: string,
+  probe: ProbeResult,
+  rawErrorReason?: string,
+  signal?: AbortSignal
+): Promise<string> {
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const fallbackDefault = `${
+    rawErrorReason ? `${rawErrorReason} ` : ''
+  }This is a generic probe-only guide built from live HTTP checks—verified links are included below, but provider-specific approval rules and portal steps could not be synthesized.`;
+
+  if (!geminiKey) return fallbackDefault;
+
+  // Ask Gemini for a concise, dynamic explanation tailored to this provider & probe state
+  try {
+    const prompt = `In 1 to 2 clear sentences for a developer, explain why a full provider-specific OAuth guide for "${name}" fell back to a generic link-only guide right now.
+Context:
+- Cause: ${rawErrorReason || 'Insufficient OAuth documentation extracted'}
+- Discovery URL found: ${probe.discoveryUrl ?? 'None'}
+- Docs URL found: ${probe.docsUrl ?? 'None'}
+Return ONLY JSON: {"notice": "..."}`;
+
+    const res = await callGeminiWithFallback(prompt, geminiKey, signal, 256);
+    if (res.text) {
+      const parsed = JSON.parse(stripJsonFences(res.text));
+      if (typeof parsed.notice === 'string' && parsed.notice.trim()) {
+        return parsed.notice.trim();
+      }
+    }
+  } catch {
+    // Fall back to deterministic notice
+  }
+  return fallbackDefault;
 }
 
 function buildProbeOnlyGuide(
   name: string,
   slug: string,
-  probe: ProbeResult
+  probe: ProbeResult,
+  fallbackNotice: string
 ): OAuthGuide {
   const now = new Date().toISOString();
   const hasDiscovery = Boolean(probe.discoveryUrl);
@@ -739,7 +797,7 @@ function buildProbeOnlyGuide(
       probe.pkceSupported
         ? 'PKCE (S256) is advertised in live discovery metadata.'
         : 'PKCE support could not be confirmed from public discovery metadata.',
-      'Running in No-Key Probe Mode: set GEMINI_API_KEY or OPENAI_API_KEY in .env.local for deeper doc synthesis.',
+      fallbackNotice,
     ],
     approvalBlockers: [
       {
@@ -793,6 +851,7 @@ function buildProbeOnlyGuide(
             'Authorization and token URLs were not exposed at standard .well-known endpoints.',
           ]),
     ],
+    fallbackNotice,
     generatedBy: 'live_agent_probe',
     createdAt: now,
     updatedAt: now,
@@ -880,7 +939,21 @@ export async function runLiveOAuthResearch(
     throw new Error(llmResult.notFoundReason);
   }
 
-  const finalGuide = llmResult?.guide ?? buildProbeOnlyGuide(name, slug, probe);
+  let finalGuide = llmResult?.guide;
+  if (!finalGuide) {
+    const notice = await buildDynamicFallbackNotice(
+      name,
+      probe,
+      llmResult?.errorReason,
+      signal
+    );
+    emit({
+      stage: 'synthesize',
+      message: `Notice: Falling back to generic link-only guide for ${name}.`,
+      detail: notice,
+    });
+    finalGuide = buildProbeOnlyGuide(name, slug, probe, notice);
+  }
 
   // Final abort check before persisting
   if (signal?.aborted) {

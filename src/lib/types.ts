@@ -65,6 +65,7 @@ export interface OAuthGuide {
   };
   evidence: EvidenceItem[];
   uncertainties: string[];
+  fallbackNotice?: string;
   generatedBy: 'curated' | 'live_agent_llm' | 'live_agent_probe';
   createdAt: string;
   updatedAt: string;

@@ -307,7 +307,14 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
                   <span className="text-xs font-medium text-slate-500">
                     {guide.category}
                   </span>
-                  <DifficultyBadge difficulty={guide.difficulty} />
+                  <div className="flex items-center gap-1.5">
+                    {guide.generatedBy === 'live_agent_probe' && (
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Generic fallback
+                      </span>
+                    )}
+                    <DifficultyBadge difficulty={guide.difficulty} />
+                  </div>
                 </div>
 
                 <h2 className="mt-3 text-lg font-bold text-slate-900 group-hover:text-indigo-700">

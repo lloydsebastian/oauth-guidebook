@@ -48,6 +48,24 @@ export default async function GuideDetailPage({
         <ShareAndMcpBar slug={guide.slug} name={guide.name} />
       </div>
 
+      {(guide.fallbackNotice || guide.generatedBy === 'live_agent_probe') && (
+        <div
+          role="alert"
+          className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 shadow-xs"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+          <div className="text-sm">
+            <p className="font-semibold">
+              Generic Fallback Guide — Limited Provider Details
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-amber-900">
+              {guide.fallbackNotice ||
+                'This guide was generated from automated HTTP probes alone without full LLM documentation synthesis. Use the verified developer links below as a starting point, or regenerate later.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-4">
