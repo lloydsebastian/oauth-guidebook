@@ -900,7 +900,7 @@ export async function runLiveOAuthResearch(
     message: `Resolving target "${name}" (${candidateDomains.slice(0, 3).join(', ')})...`,
   });
 
-  const existing = getGuideBySlug(slug);
+  const existing = await getGuideBySlug(slug);
   if (existing && existing.generatedBy === 'curated') {
     emit({
       stage: 'probe',
@@ -957,11 +957,11 @@ export async function runLiveOAuthResearch(
 
   // Final abort check before persisting
   if (signal?.aborted) {
-    deleteGeneratedGuide(finalGuide.slug);
+    await deleteGeneratedGuide(finalGuide.slug);
     throw new DOMException('Generation cancelled by user', 'AbortError');
   }
 
-  saveGeneratedGuide(finalGuide);
+  await saveGeneratedGuide(finalGuide);
 
   emit({
     stage: 'done',

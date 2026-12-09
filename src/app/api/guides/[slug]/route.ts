@@ -8,6 +8,6 @@ export async function DELETE(
   { params }: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await params;
-  const removed = deleteGeneratedGuide(slug);
+  const removed = await deleteGeneratedGuide(slug);
   return NextResponse.json({ removed, slug });
 }
