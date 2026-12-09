@@ -287,7 +287,7 @@ async function callGeminiWithFallback(
   signal?: AbortSignal,
   maxOutputTokens = 4096
 ): Promise<{ text: string; errorReason?: string }> {
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-4-hydrogen'];
   let lastError = '';
 
   for (let i = 0; i < models.length; i++) {
