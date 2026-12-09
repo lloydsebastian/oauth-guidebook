@@ -27,6 +27,7 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
   const [isGenerating, setIsGenerating] = useState(false);
   const [events, setEvents] = useState<AgentProgressEvent[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [duplicateGuide, setDuplicateGuide] = useState<OAuthGuide | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
 
@@ -70,15 +71,46 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
     ]);
   }
 
-  async function handleGenerate(targetQuery?: string) {
+  function findMatchingGuide(input: string): OAuthGuide | undefined {
+    const clean = input
+      .toLowerCase()
+      .trim()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .split('/')[0]
+      .replace(/\.(com|io|app|so|co|org|net|dev|ai)$/i, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+    return guides.find((g) => {
+      if (g.slug === clean) return true;
+      if (g.name.toLowerCase() === input.toLowerCase().trim()) return true;
+      if (clean.length >= 3 && g.name.toLowerCase().includes(clean)) return true;
+      return false;
+    });
+  }
+
+  async function handleGenerate(targetQuery?: string, force = false) {
     const input = (targetQuery ?? appQuery).trim();
     if (!input || isGenerating) return;
+
+    if (!force) {
+      const existing = findMatchingGuide(input);
+      if (existing) {
+        setAppQuery(input);
+        setDuplicateGuide(existing);
+        setErrorMsg(null);
+        setEvents([]);
+        return;
+      }
+    }
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
     cancelledRef.current = false;
 
     setAppQuery(input);
+    setDuplicateGuide(null);
     setIsGenerating(true);
     setEvents([]);
     setErrorMsg(null);
@@ -87,7 +119,7 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
       const res = await fetch('/api/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: input }),
+        body: JSON.stringify({ query: input, force }),
         signal: controller.signal,
       });
 
@@ -264,6 +296,29 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
             {errorMsg}
           </div>
         )}
+
+        {duplicateGuide && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+            <span>
+              <strong>{duplicateGuide.name}</strong> is already in your library.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/apps/${duplicateGuide.slug}`}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
+              >
+                Open Guide
+              </Link>
+              <button
+                type="button"
+                onClick={() => handleGenerate(appQuery, true)}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Re-run Live Research
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Filter & Search Bar */}
@@ -356,15 +411,17 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
                     View shareable guide
                     <ArrowRight className="h-3.5 w-3.5 transition group-hover:translate-x-0.5" />
                   </span>
-                  <button
-                    type="button"
-                    onClick={(e) => handleRemoveGuide(e, guide.slug)}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
-                    title={`Remove ${guide.name}`}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Remove
-                  </button>
+                  {guide.generatedBy !== 'curated' && (
+                    <button
+                      type="button"
+                      onClick={(e) => handleRemoveGuide(e, guide.slug)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50"
+                      title={`Remove ${guide.name}`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove
+                    </button>
+                  )}
                 </div>
               </div>
             </Link>

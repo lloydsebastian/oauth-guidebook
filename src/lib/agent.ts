@@ -862,7 +862,8 @@ export async function runLiveOAuthResearch(
   query: string,
   emit: (ev: AgentProgressEvent) => void,
   signal?: AbortSignal,
-  sessionId = 'default'
+  sessionId = 'default',
+  force = false
 ): Promise<OAuthGuide> {
   const parsedTarget = parseTarget(query);
   let { name, slug, candidateDomains } = parsedTarget;
@@ -902,10 +903,19 @@ export async function runLiveOAuthResearch(
   });
 
   const existing = await getGuideBySlug(slug, sessionId);
-  if (existing && existing.guide.generatedBy === 'curated') {
+  if (existing && !force) {
+    emit({
+      stage: 'done',
+      message: `${existing.guide.name} is already in your library.`,
+      guide: existing.guide,
+    });
+    return existing.guide;
+  }
+
+  if (existing && force) {
     emit({
       stage: 'probe',
-      message: `Found curated guide for ${existing.guide.name}; running fresh live endpoint check...`,
+      message: `Re-running live research to refresh ${existing.guide.name}...`,
     });
   }
 

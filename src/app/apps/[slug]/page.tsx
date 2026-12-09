@@ -56,7 +56,7 @@ export default async function GuideDetailPage({
           slug={guide.slug}
           name={guide.name}
           shareId={guide.shareId}
-          isOwner={isOwner}
+          isOwner={isOwner && guide.generatedBy !== 'curated'}
         />
       </div>
 

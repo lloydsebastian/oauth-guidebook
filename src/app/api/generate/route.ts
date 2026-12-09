@@ -7,9 +7,11 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   let query = '';
+  let force = false;
   try {
     const body = await req.json();
     query = typeof body?.query === 'string' ? body.query.trim() : '';
+    force = Boolean(body?.force);
   } catch {
     return new Response(JSON.stringify({ error: 'Invalid JSON body' }), {
       status: 400,
@@ -37,7 +39,7 @@ export async function POST(req: NextRequest) {
       };
 
       try {
-        await runLiveOAuthResearch(query, send, req.signal, sessionId);
+        await runLiveOAuthResearch(query, send, req.signal, sessionId, force);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
