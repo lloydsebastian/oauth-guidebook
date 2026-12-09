@@ -112,7 +112,7 @@ export async function POST(req: NextRequest) {
 
     if (toolName === 'list_oauth_guides') {
       const diff = typeof args.difficulty === 'string' ? args.difficulty : undefined;
-      const guides = getAllGuides()
+      const guides = (await getAllGuides())
         .filter((g) => !diff || g.difficulty === diff)
         .map((g) => ({
           slug: g.slug,
@@ -136,7 +136,7 @@ export async function POST(req: NextRequest) {
 
     if (toolName === 'get_oauth_guide') {
       const slug = typeof args.slug === 'string' ? args.slug : '';
-      const guide = getGuideBySlug(slug);
+      const guide = await getGuideBySlug(slug);
       if (!guide) {
         return NextResponse.json({
           jsonrpc: '2.0',

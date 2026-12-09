@@ -1,41 +1,23 @@
-import fs from 'fs';
-import path from 'path';
+import { desc, eq } from 'drizzle-orm';
 import { SEED_GUIDES } from '@/data/seed-guides';
 import { OAuthGuide } from '@/lib/types';
+import { db } from '@/lib/db';
+import { generatedGuides } from '@/lib/db/schema';
 
-const DATA_FILE = path.join(process.cwd(), 'data', 'generated-guides.json');
-const TMP_DATA_FILE = '/tmp/oauth-guidebook-generated-guides.json';
-
-function resolveDataFile(): string {
-  try {
-    const dir = path.dirname(DATA_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    fs.accessSync(dir, fs.constants.W_OK);
-    return DATA_FILE;
-  } catch {
-    return TMP_DATA_FILE;
-  }
+function normalizeSlug(slug: string): string {
+  return slug.toLowerCase().trim();
 }
 
-export function readGeneratedGuides(): OAuthGuide[] {
-  for (const file of [DATA_FILE, TMP_DATA_FILE]) {
-    try {
-      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
-        const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // Ignore malformed or unreadable file and continue
-    }
-  }
-  return [];
+export async function readGeneratedGuides(): Promise<OAuthGuide[]> {
+  const rows = await db
+    .select({ data: generatedGuides.data })
+    .from(generatedGuides)
+    .orderBy(desc(generatedGuides.updatedAt));
+  return rows.map((r) => r.data);
 }
 
-export function getAllGuides(): OAuthGuide[] {
-  const generated = readGeneratedGuides();
+export async function getAllGuides(): Promise<OAuthGuide[]> {
+  const generated = await readGeneratedGuides();
   const bySlug = new Map<string, OAuthGuide>();
   for (const g of SEED_GUIDES) {
     bySlug.set(g.slug, g);
@@ -48,38 +30,33 @@ export function getAllGuides(): OAuthGuide[] {
   );
 }
 
-export function getGuideBySlug(slug: string): OAuthGuide | undefined {
-  const normalized = slug.toLowerCase().trim();
-  return getAllGuides().find((g) => g.slug === normalized);
+export async function getGuideBySlug(slug: string): Promise<OAuthGuide | undefined> {
+  const normalized = normalizeSlug(slug);
+  const [row] = await db
+    .select({ data: generatedGuides.data })
+    .from(generatedGuides)
+    .where(eq(generatedGuides.slug, normalized))
+    .limit(1);
+  if (row) return row.data;
+  return SEED_GUIDES.find((g) => g.slug === normalized);
 }
 
-export function saveGeneratedGuide(guide: OAuthGuide): OAuthGuide {
-  const file = resolveDataFile();
-  const existing = readGeneratedGuides().filter((g) => g.slug !== guide.slug);
-  const updated = [guide, ...existing];
-  fs.writeFileSync(file, JSON.stringify(updated, null, 2), 'utf-8');
+export async function saveGeneratedGuide(guide: OAuthGuide): Promise<OAuthGuide> {
+  const now = new Date();
+  await db
+    .insert(generatedGuides)
+    .values({ slug: guide.slug, data: guide, updatedAt: now })
+    .onConflictDoUpdate({
+      target: generatedGuides.slug,
+      set: { data: guide, updatedAt: now },
+    });
   return guide;
 }
 
-export function deleteGeneratedGuide(slug: string): boolean {
-  const normalized = slug.toLowerCase().trim();
-  let removed = false;
-  for (const file of [DATA_FILE, TMP_DATA_FILE]) {
-    try {
-      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
-        const raw = fs.readFileSync(/*turbopackIgnore: true*/ file, 'utf-8');
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          const filtered = parsed.filter((g) => g.slug !== normalized);
-          if (filtered.length !== parsed.length) {
-            fs.writeFileSync(file, JSON.stringify(filtered, null, 2), 'utf-8');
-            removed = true;
-          }
-        }
-      }
-    } catch {
-      // Ignore unreadable/readonly file
-    }
-  }
-  return removed;
+export async function deleteGeneratedGuide(slug: string): Promise<boolean> {
+  const removed = await db
+    .delete(generatedGuides)
+    .where(eq(generatedGuides.slug, normalizeSlug(slug)))
+    .returning({ slug: generatedGuides.slug });
+  return removed.length > 0;
 }
