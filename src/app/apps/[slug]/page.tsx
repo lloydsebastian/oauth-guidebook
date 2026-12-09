@@ -56,7 +56,7 @@ export default async function GuideDetailPage({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
           <div className="text-sm">
             <p className="font-semibold">
-              Generic Fallback Guide — Limited Provider Details
+              Generic Fallback Guide - Limited Provider Details
             </p>
             <p className="mt-1 text-xs leading-relaxed text-amber-900">
               {guide.fallbackNotice ||

@@ -65,7 +65,7 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
       ...prev,
       {
         stage: 'error',
-        message: 'Generation cancelled by user — guide was not saved.',
+        message: 'Generation cancelled by user - guide was not saved.',
       },
     ]);
   }
@@ -160,7 +160,7 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
               Live OAuth Research Agent
             </div>
             <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">
-              Know what it takes to launch an OAuth app—before you build.
+              Know what it takes to launch an OAuth app - before you build.
             </h1>
             <p className="mt-2 text-sm text-slate-600">
               Browse verified setup & approval guides, or enter any app name or URL below.

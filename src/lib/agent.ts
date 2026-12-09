@@ -672,7 +672,7 @@ Return ONLY valid JSON matching this TypeScript shape:
       difficulty: (['easy', 'moderate', 'hard', 'enterprise'].includes(parsed.difficulty)
         ? parsed.difficulty
         : 'moderate') as DifficultyTier,
-      setupTimeEstimate: parsed.setupTimeEstimate || '15–30 minutes',
+      setupTimeEstimate: parsed.setupTimeEstimate || '15-30 minutes',
       approvalWaitEstimate:
         parsed.approvalWaitEstimate || 'Unknown (verify in developer portal)',
       costEstimate: parsed.costEstimate || 'Free developer registration (verify tier limits)',
@@ -724,7 +724,7 @@ async function buildDynamicFallbackNotice(
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const fallbackDefault = `${
     rawErrorReason ? `${rawErrorReason} ` : ''
-  }This is a generic probe-only guide built from live HTTP checks—verified links are included below, but provider-specific approval rules and portal steps could not be synthesized.`;
+  }This is a generic probe-only guide built from live HTTP checks - verified links are included below, but provider-specific approval rules and portal steps could not be synthesized.`;
 
   if (!geminiKey) return fallbackDefault;
 
@@ -774,9 +774,9 @@ function buildProbeOnlyGuide(
     developerPortalUrl: portalUrl,
     docsUrl,
     difficulty,
-    setupTimeEstimate: '15–30 minutes (estimated)',
+    setupTimeEstimate: '15-30 minutes (estimated)',
     approvalWaitEstimate: mentionsReview
-      ? 'Possible app review detected in docs — check portal before launch'
+      ? 'Possible app review detected in docs - check portal before launch'
       : 'Unverified (no automated review SLA found in public probe)',
     costEstimate: 'Unverified (typically free developer account)',
     summary: `Live-generated OAuth guide for ${name} built from automated HTTP discovery and developer portal checks.`,
