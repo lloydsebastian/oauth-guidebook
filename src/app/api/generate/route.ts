@@ -1,11 +1,29 @@
 import { NextRequest } from 'next/server';
+import { extractUserIdFromSession } from '@/lib/auth';
 import { runLiveOAuthResearch } from '@/lib/agent';
-import { createSessionId, getSessionIdFromCookies } from '@/lib/session';
+import { getSessionIdFromCookies } from '@/lib/session';
+import { findUserById } from '@/lib/store';
 import { AgentProgressEvent } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
+  const sessionId = await getSessionIdFromCookies();
+  const userId = extractUserIdFromSession(sessionId);
+  if (!userId || !sessionId) {
+    return new Response(
+      JSON.stringify({ error: 'Sign in required to generate live OAuth guides.' }),
+      { status: 401 }
+    );
+  }
+  const user = await findUserById(userId);
+  if (!user) {
+    return new Response(
+      JSON.stringify({ error: 'Sign in required to generate live OAuth guides.' }),
+      { status: 401 }
+    );
+  }
+
   let query = '';
   let force = false;
   try {
@@ -24,7 +42,6 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const sessionId = (await getSessionIdFromCookies()) ?? createSessionId();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({

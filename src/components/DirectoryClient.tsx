@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Clock,
   Loader2,
+  Lock,
   Search,
   Sparkles,
   Terminal,
@@ -17,7 +18,13 @@ import {
 import { AgentProgressEvent, DifficultyTier, OAuthGuide } from '@/lib/types';
 import { DifficultyBadge } from '@/components/GuideBadges';
 
-export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[] }) {
+export function DirectoryClient({
+  initialGuides,
+  isAuthenticated,
+}: {
+  initialGuides: OAuthGuide[];
+  isAuthenticated: boolean;
+}) {
   const router = useRouter();
   const [guides, setGuides] = useState<OAuthGuide[]>(initialGuides);
   const [search, setSearch] = useState('');
@@ -95,6 +102,10 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
   }
 
   async function handleGenerate(targetQuery?: string, force = false) {
+    if (!isAuthenticated) {
+      router.push('/auth?next=/');
+      return;
+    }
     const input = (targetQuery ?? appQuery).trim();
     if (!input || isGenerating) return;
 
@@ -213,64 +224,91 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
           </Link>
         </div>
 
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            handleGenerate();
-          }}
-          className="mt-5 flex flex-col gap-3 sm:flex-row"
-        >
-          <input
-            type="text"
-            value={appQuery}
-            onChange={(e) => setAppQuery(e.target.value)}
-            placeholder="Enter any app name or URL (e.g., Linear, Figma, https://airtable.com)..."
-            className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-            disabled={isGenerating}
-          />
-          <button
-            type="submit"
-            disabled={isGenerating || !appQuery.trim()}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isGenerating ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Researching...
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />
-                Generate Live Guide
-              </>
-            )}
-          </button>
-          {isGenerating && (
-            <button
-              type="button"
-              onClick={handleCancel}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+        {isAuthenticated ? (
+          <>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleGenerate();
+              }}
+              className="mt-5 flex flex-col gap-3 sm:flex-row"
             >
-              <X className="h-4 w-4" />
-              Cancel
-            </button>
-          )}
-        </form>
+              <input
+                type="text"
+                value={appQuery}
+                onChange={(e) => setAppQuery(e.target.value)}
+                placeholder="Enter any app name or URL (e.g., Linear, Figma, https://airtable.com)..."
+                className="flex-1 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                disabled={isGenerating}
+              />
+              <button
+                type="submit"
+                disabled={isGenerating || !appQuery.trim()}
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Researching...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="h-4 w-4" />
+                    Generate Live Guide
+                  </>
+                )}
+              </button>
+              {isGenerating && (
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-700 transition hover:bg-rose-100"
+                >
+                  <X className="h-4 w-4" />
+                  Cancel
+                </button>
+              )}
+            </form>
 
-        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-          <span>Try an unfamiliar app:</span>
-          {['Linear', 'Figma', 'Discord', 'Airtable'].map((sample) => (
-            <button
-              key={sample}
-              type="button"
-              disabled={isGenerating}
-              onClick={() => handleGenerate(sample)}
-              className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span>Try an unfamiliar app:</span>
+              {['Linear', 'Figma', 'Discord', 'Airtable'].map((sample) => (
+                <button
+                  key={sample}
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => handleGenerate(sample)}
+                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {sample}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <Lock className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-slate-900">
+                  Sign in to generate live OAuth guides
+                </p>
+                <p className="text-xs text-slate-600">
+                  Browse the curated library below for free, or create an account
+                  to research new apps live and connect your IDE via MCP.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/auth?next=/"
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              {sample}
-            </button>
-          ))}
-        </div>
+              Sign in / Create Account
+            </Link>
+          </div>
+        )}
 
         {/* Live streaming progress */}
         {events.length > 0 && (
