@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  createSessionId,
-  getSessionIdFromCookies,
-  SESSION_COOKIE_NAME,
-  signSessionId,
-} from '@/lib/session';
+import { extractUserIdFromSession } from '@/lib/auth';
+import { getSessionIdFromCookies } from '@/lib/session';
 import {
   createMcpConnection,
   deleteMcpConnectionById,
+  findUserById,
   listMcpConnections,
   McpConnectionRecord,
   revokeMcpConnectionById,
@@ -16,27 +13,13 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-async function resolveOrCreateSession() {
-  const existing = await getSessionIdFromCookies();
-  if (existing) return { sessionId: existing, isNew: false };
-  return { sessionId: createSessionId(), isNew: true };
-}
-
-async function attachCookieIfNew(
-  res: NextResponse,
-  sessionId: string,
-  isNew: boolean
-) {
-  if (!isNew) return res;
-  const signed = await signSessionId(sessionId);
-  res.cookies.set(SESSION_COOKIE_NAME, signed, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 60 * 60 * 24 * 30,
-  });
-  return res;
+async function requireAuthenticatedSession(): Promise<string | null> {
+  const sessionId = await getSessionIdFromCookies();
+  const userId = extractUserIdFromSession(sessionId);
+  if (!userId || !sessionId) return null;
+  const user = await findUserById(userId);
+  if (!user) return null;
+  return sessionId;
 }
 
 function serialize(conn: McpConnectionRecord) {
@@ -53,16 +36,28 @@ function serialize(conn: McpConnectionRecord) {
 }
 
 export async function GET() {
-  const { sessionId, isNew } = await resolveOrCreateSession();
+  const sessionId = await requireAuthenticatedSession();
+  if (!sessionId) {
+    return NextResponse.json(
+      { error: 'Sign in required to manage MCP connections.' },
+      { status: 401 }
+    );
+  }
   const connections = await listMcpConnections(sessionId);
-  const res = NextResponse.json({
+  return NextResponse.json({
     connections: connections.map(serialize),
   });
-  return attachCookieIfNew(res, sessionId, isNew);
 }
 
 export async function POST(req: NextRequest) {
-  const { sessionId, isNew } = await resolveOrCreateSession();
+  const sessionId = await requireAuthenticatedSession();
+  if (!sessionId) {
+    return NextResponse.json(
+      { error: 'Sign in required to manage MCP connections.' },
+      { status: 401 }
+    );
+  }
+
   let body: { action?: string; id?: string; label?: string };
   try {
     body = await req.json();
@@ -76,32 +71,28 @@ export async function POST(req: NextRequest) {
   if (action === 'create') {
     const created = await createMcpConnection(sessionId, body.label || 'MCP Agent');
     const connections = await listMcpConnections(sessionId);
-    const res = NextResponse.json({
+    return NextResponse.json({
       created: serialize(created),
       connections: connections.map(serialize),
     });
-    return attachCookieIfNew(res, sessionId, isNew);
   }
 
   if (action === 'rotate' && id) {
     await rotateMcpConnectionById(sessionId, id);
     const connections = await listMcpConnections(sessionId);
-    const res = NextResponse.json({ connections: connections.map(serialize) });
-    return attachCookieIfNew(res, sessionId, isNew);
+    return NextResponse.json({ connections: connections.map(serialize) });
   }
 
   if (action === 'revoke' && id) {
     await revokeMcpConnectionById(sessionId, id);
     const connections = await listMcpConnections(sessionId);
-    const res = NextResponse.json({ connections: connections.map(serialize) });
-    return attachCookieIfNew(res, sessionId, isNew);
+    return NextResponse.json({ connections: connections.map(serialize) });
   }
 
   if (action === 'delete' && id) {
     await deleteMcpConnectionById(sessionId, id);
     const connections = await listMcpConnections(sessionId);
-    const res = NextResponse.json({ connections: connections.map(serialize) });
-    return attachCookieIfNew(res, sessionId, isNew);
+    return NextResponse.json({ connections: connections.map(serialize) });
   }
 
   return NextResponse.json({ error: 'Unsupported action' }, { status: 400 });

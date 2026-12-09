@@ -123,7 +123,7 @@ export async function POST(req: NextRequest) {
     null;
 
   const conn = await authenticateMcpToken(token, headerClient);
-  if (!conn) {
+  if (!conn || !conn.sessionId.startsWith('user:')) {
     return NextResponse.json(
       {
         jsonrpc: '2.0',
@@ -131,7 +131,7 @@ export async function POST(req: NextRequest) {
         error: {
           code: -32001,
           message:
-            'Invalid or revoked MCP token. Visit /mcp to re-authenticate and generate a new token.',
+            'Invalid, revoked, or unauthenticated MCP token. Sign in and visit /mcp to generate a valid token.',
         },
       },
       { status: 401 }
@@ -233,14 +233,30 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const guide = await runLiveOAuthResearch(query, () => {}, req.signal, sessionId);
-      return NextResponse.json({
-        jsonrpc: '2.0',
-        id,
-        result: {
-          content: [{ type: 'text', text: JSON.stringify(guide, null, 2) }],
-        },
-      });
+      try {
+        const guide = await runLiveOAuthResearch(query, () => {}, req.signal, sessionId);
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{ type: 'text', text: JSON.stringify(guide, null, 2) }],
+          },
+        });
+      } catch (err) {
+        return NextResponse.json({
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: err instanceof Error ? err.message : 'Research failed',
+              },
+            ],
+          },
+        });
+      }
     }
 
     return NextResponse.json({

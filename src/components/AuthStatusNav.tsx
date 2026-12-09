@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { LogIn, LogOut, UserCheck } from 'lucide-react';
 
 export function AuthStatusNav() {
   const router = useRouter();
+  const pathname = usePathname();
   const [auth, setAuth] = useState<{
     loaded: boolean;
     authenticated: boolean;
@@ -14,17 +15,25 @@ export function AuthStatusNav() {
   }>({ loaded: false, authenticated: false });
 
   useEffect(() => {
+    let active = true;
     fetch('/api/auth/me', { cache: 'no-store' })
       .then((r) => r.json())
-      .then((d) =>
+      .then((d) => {
+        if (!active) return;
         setAuth({
           loaded: true,
           authenticated: Boolean(d.authenticated),
           email: d.email,
-        })
-      )
-      .catch(() => setAuth({ loaded: true, authenticated: false }));
-  }, []);
+        });
+      })
+      .catch(() => {
+        if (!active) return;
+        setAuth({ loaded: true, authenticated: false });
+      });
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });

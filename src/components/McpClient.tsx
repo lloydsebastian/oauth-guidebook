@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   Check,
   CheckCircle2,
@@ -8,6 +9,7 @@ import {
   Copy,
   KeyRound,
   Loader2,
+  Lock,
   Play,
   Plus,
   RefreshCw,
@@ -38,6 +40,7 @@ export function McpClient() {
   const [connections, setConnections] = useState<McpConnectionItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [requiresAuth, setRequiresAuth] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,8 +51,15 @@ export function McpClient() {
   const fetchConnections = useCallback(async () => {
     try {
       const res = await fetch('/api/mcp/connection', { cache: 'no-store' });
+      if (res.status === 401) {
+        setRequiresAuth(true);
+        setConnections([]);
+        setError(null);
+        return;
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      setRequiresAuth(false);
       const list = Array.isArray(data.connections)
         ? (data.connections as McpConnectionItem[])
         : [];
@@ -213,6 +223,33 @@ export function McpClient() {
       setTestingTool(false);
     }
   };
+
+  if (!loading && requiresAuth) {
+    return (
+      <section className="rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-xs">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600">
+          <Lock className="h-6 w-6" />
+        </div>
+        <h1 className="mt-4 text-xl font-bold text-slate-900">
+          Sign in required to use MCP Connections
+        </h1>
+        <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
+          MCP tokens grant your AI coding agents (Cursor, Claude Code,
+          Antigravity) programmatic access to your private OAuth library. Sign
+          in or create a free account to generate, monitor, and revoke MCP
+          tokens across devices.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Link
+            href="/auth?next=/mcp"
+            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+          >
+            Sign in / Create Account
+          </Link>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="space-y-6">

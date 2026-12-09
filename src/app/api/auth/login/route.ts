@@ -20,6 +20,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
+  if (!email || !password || password.length > 128) {
+    return NextResponse.json(
+      { error: 'Invalid email or password.' },
+      { status: 400 }
+    );
+  }
+
   const user = await findUserByEmail(email);
   if (!user || !verifyPassword(password, user.passwordHash)) {
     return NextResponse.json(

@@ -20,12 +20,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
 
-  if (!email || !email.includes('@')) {
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     return NextResponse.json({ error: 'Please enter a valid email address.' }, { status: 400 });
   }
-  if (password.length < 6) {
+  if (password.length < 6 || password.length > 128) {
     return NextResponse.json(
-      { error: 'Password must be at least 6 characters.' },
+      { error: 'Password must be between 6 and 128 characters.' },
       { status: 400 }
     );
   }

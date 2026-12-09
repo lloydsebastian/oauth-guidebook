@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -30,6 +30,10 @@ export function DirectoryClient({ initialGuides }: { initialGuides: OAuthGuide[]
   const [duplicateGuide, setDuplicateGuide] = useState<OAuthGuide | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const cancelledRef = useRef(false);
+
+  useEffect(() => {
+    setGuides(initialGuides);
+  }, [initialGuides]);
 
   const filteredGuides = useMemo(() => {
     const q = search.toLowerCase().trim();
