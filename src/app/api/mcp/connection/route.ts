@@ -6,9 +6,12 @@ import {
   signSessionId,
 } from '@/lib/session';
 import {
-  getOrCreateMcpConnection,
-  revokeMcpConnection,
-  rotateMcpConnection,
+  createMcpConnection,
+  deleteMcpConnectionById,
+  listMcpConnections,
+  McpConnectionRecord,
+  revokeMcpConnectionById,
+  rotateMcpConnectionById,
 } from '@/lib/store';
 
 export const dynamic = 'force-dynamic';
@@ -36,53 +39,68 @@ async function attachCookieIfNew(
   return res;
 }
 
-export async function GET() {
-  const { sessionId, isNew } = await resolveOrCreateSession();
-  const conn = await getOrCreateMcpConnection(sessionId);
-  const res = NextResponse.json({
+function serialize(conn: McpConnectionRecord) {
+  return {
+    id: conn.id,
+    label: conn.label,
     status: conn.status,
     token: conn.status === 'revoked' ? null : conn.token,
     clientName: conn.clientName,
     connectedAt: conn.connectedAt,
     lastSeenAt: conn.lastSeenAt,
     requestCount: conn.requestCount,
+  };
+}
+
+export async function GET() {
+  const { sessionId, isNew } = await resolveOrCreateSession();
+  const connections = await listMcpConnections(sessionId);
+  const res = NextResponse.json({
+    connections: connections.map(serialize),
   });
   return attachCookieIfNew(res, sessionId, isNew);
 }
 
 export async function POST(req: NextRequest) {
   const { sessionId, isNew } = await resolveOrCreateSession();
-  let action = '';
+  let body: { action?: string; id?: string; label?: string };
   try {
-    const body = await req.json();
-    action = typeof body?.action === 'string' ? body.action : '';
+    body = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  if (action === 'rotate') {
-    const conn = await rotateMcpConnection(sessionId);
+  const action = body.action ?? '';
+  const id = body.id ?? '';
+
+  if (action === 'create') {
+    const created = await createMcpConnection(sessionId, body.label || 'MCP Agent');
+    const connections = await listMcpConnections(sessionId);
     const res = NextResponse.json({
-      status: conn.status,
-      token: conn.token,
-      clientName: conn.clientName,
-      connectedAt: conn.connectedAt,
-      lastSeenAt: conn.lastSeenAt,
-      requestCount: conn.requestCount,
+      created: serialize(created),
+      connections: connections.map(serialize),
     });
     return attachCookieIfNew(res, sessionId, isNew);
   }
 
-  if (action === 'revoke') {
-    const conn = await revokeMcpConnection(sessionId);
-    const res = NextResponse.json({
-      status: conn?.status ?? 'revoked',
-      token: null,
-      clientName: conn?.clientName ?? null,
-      connectedAt: conn?.connectedAt ?? null,
-      lastSeenAt: conn?.lastSeenAt ?? null,
-      requestCount: conn?.requestCount ?? 0,
-    });
+  if (action === 'rotate' && id) {
+    await rotateMcpConnectionById(sessionId, id);
+    const connections = await listMcpConnections(sessionId);
+    const res = NextResponse.json({ connections: connections.map(serialize) });
+    return attachCookieIfNew(res, sessionId, isNew);
+  }
+
+  if (action === 'revoke' && id) {
+    await revokeMcpConnectionById(sessionId, id);
+    const connections = await listMcpConnections(sessionId);
+    const res = NextResponse.json({ connections: connections.map(serialize) });
+    return attachCookieIfNew(res, sessionId, isNew);
+  }
+
+  if (action === 'delete' && id) {
+    await deleteMcpConnectionById(sessionId, id);
+    const connections = await listMcpConnections(sessionId);
+    const res = NextResponse.json({ connections: connections.map(serialize) });
     return attachCookieIfNew(res, sessionId, isNew);
   }
 

@@ -132,7 +132,9 @@ export async function deleteGeneratedGuide(
 }
 
 export interface McpConnectionRecord {
+  id: string;
   sessionId: string;
+  label: string;
   token: string;
   status: 'pending' | 'connected' | 'revoked';
   clientName: string | null;
@@ -143,7 +145,9 @@ export interface McpConnectionRecord {
 
 function toRecord(row: typeof mcpConnections.$inferSelect): McpConnectionRecord {
   return {
+    id: row.id,
     sessionId: row.sessionId,
+    label: row.label,
     token: row.token,
     status: (row.status as McpConnectionRecord['status']) || 'pending',
     clientName: row.clientName ?? null,
@@ -153,24 +157,37 @@ function toRecord(row: typeof mcpConnections.$inferSelect): McpConnectionRecord 
   };
 }
 
-export async function getOrCreateMcpConnection(
+export async function listMcpConnections(
   sessionId: string
-): Promise<McpConnectionRecord> {
+): Promise<McpConnectionRecord[]> {
   await ensureDbSchema();
-  const [existing] = await db
+  const rows = await db
     .select()
     .from(mcpConnections)
     .where(eq(mcpConnections.sessionId, sessionId))
-    .limit(1);
+    .orderBy(desc(mcpConnections.createdAt));
 
-  if (existing) return toRecord(existing);
+  if (rows.length > 0) {
+    return rows.map(toRecord);
+  }
 
-  const token = generateMcpToken();
+  const defaultConn = await createMcpConnection(sessionId, 'Primary Agent');
+  return [defaultConn];
+}
+
+export async function createMcpConnection(
+  sessionId: string,
+  label: string
+): Promise<McpConnectionRecord> {
+  await ensureDbSchema();
+  const cleanLabel = label.trim().slice(0, 48) || 'MCP Agent';
   const [created] = await db
     .insert(mcpConnections)
     .values({
+      id: crypto.randomUUID(),
       sessionId,
-      token,
+      label: cleanLabel,
+      token: generateMcpToken(),
       status: 'pending',
       requestCount: 0,
     })
@@ -179,18 +196,16 @@ export async function getOrCreateMcpConnection(
   return toRecord(created);
 }
 
-export async function rotateMcpConnection(
-  sessionId: string
-): Promise<McpConnectionRecord> {
+export async function rotateMcpConnectionById(
+  sessionId: string,
+  id: string
+): Promise<McpConnectionRecord | null> {
   await ensureDbSchema();
   const now = new Date();
-  const newToken = generateMcpToken();
-
   const [updated] = await db
-    .insert(mcpConnections)
-    .values({
-      sessionId,
-      token: newToken,
+    .update(mcpConnections)
+    .set({
+      token: generateMcpToken(),
       status: 'pending',
       clientName: null,
       connectedAt: null,
@@ -198,25 +213,15 @@ export async function rotateMcpConnection(
       requestCount: 0,
       updatedAt: now,
     })
-    .onConflictDoUpdate({
-      target: mcpConnections.sessionId,
-      set: {
-        token: newToken,
-        status: 'pending',
-        clientName: null,
-        connectedAt: null,
-        lastSeenAt: null,
-        requestCount: 0,
-        updatedAt: now,
-      },
-    })
+    .where(and(eq(mcpConnections.id, id), eq(mcpConnections.sessionId, sessionId)))
     .returning();
 
-  return toRecord(updated);
+  return updated ? toRecord(updated) : null;
 }
 
-export async function revokeMcpConnection(
-  sessionId: string
+export async function revokeMcpConnectionById(
+  sessionId: string,
+  id: string
 ): Promise<McpConnectionRecord | null> {
   await ensureDbSchema();
   const now = new Date();
@@ -226,10 +231,23 @@ export async function revokeMcpConnection(
       status: 'revoked',
       updatedAt: now,
     })
-    .where(eq(mcpConnections.sessionId, sessionId))
+    .where(and(eq(mcpConnections.id, id), eq(mcpConnections.sessionId, sessionId)))
     .returning();
 
   return updated ? toRecord(updated) : null;
+}
+
+export async function deleteMcpConnectionById(
+  sessionId: string,
+  id: string
+): Promise<boolean> {
+  await ensureDbSchema();
+  const removed = await db
+    .delete(mcpConnections)
+    .where(and(eq(mcpConnections.id, id), eq(mcpConnections.sessionId, sessionId)))
+    .returning({ id: mcpConnections.id });
+
+  return removed.length > 0;
 }
 
 export async function authenticateMcpToken(
@@ -261,7 +279,7 @@ export async function authenticateMcpToken(
       requestCount: sql`${mcpConnections.requestCount} + 1`,
       updatedAt: now,
     })
-    .where(eq(mcpConnections.sessionId, existing.sessionId))
+    .where(eq(mcpConnections.id, existing.id))
     .returning();
 
   return toRecord(updated);

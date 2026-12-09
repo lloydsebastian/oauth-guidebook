@@ -49,7 +49,9 @@ async function runMigration() {
       CREATE INDEX IF NOT EXISTS idx_generated_guides_share_id ON generated_guides (share_id);
 
       CREATE TABLE IF NOT EXISTS mcp_connections (
-        session_id TEXT PRIMARY KEY,
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT 'Primary Agent',
         token TEXT NOT NULL UNIQUE,
         status TEXT NOT NULL DEFAULT 'pending',
         client_name TEXT,
@@ -59,6 +61,38 @@ async function runMigration() {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
+
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'mcp_connections' AND column_name = 'id'
+        ) THEN
+          ALTER TABLE mcp_connections ADD COLUMN id TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text);
+        END IF;
+
+        IF NOT EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_name = 'mcp_connections' AND column_name = 'label'
+        ) THEN
+          ALTER TABLE mcp_connections ADD COLUMN label TEXT NOT NULL DEFAULT 'Primary Agent';
+        END IF;
+
+        IF EXISTS (
+          SELECT 1
+          FROM pg_constraint c
+          JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+          WHERE c.conrelid = 'mcp_connections'::regclass
+            AND c.contype = 'p'
+          GROUP BY c.conname
+          HAVING count(*) = 1 AND max(a.attname) = 'session_id'
+        ) THEN
+          ALTER TABLE mcp_connections DROP CONSTRAINT mcp_connections_pkey;
+          ALTER TABLE mcp_connections ADD PRIMARY KEY (id);
+        END IF;
+      END $$;
+
+      CREATE INDEX IF NOT EXISTS idx_mcp_connections_session_id ON mcp_connections (session_id);
     `);
   } finally {
     client.release();

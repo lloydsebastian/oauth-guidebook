@@ -15,7 +15,9 @@ export const generatedGuides = pgTable(
 );
 
 export const mcpConnections = pgTable('mcp_connections', {
-  sessionId: text('session_id').primaryKey(),
+  id: text('id').primaryKey(),
+  sessionId: text('session_id').notNull(),
+  label: text('label').notNull().default('Primary Agent'),
   token: text('token').notNull().unique(),
   status: text('status').notNull().default('pending'), // 'pending' | 'connected' | 'revoked'
   clientName: text('client_name'),
