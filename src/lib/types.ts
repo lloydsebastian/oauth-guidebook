@@ -43,6 +43,7 @@ export interface OAuthEndpoints {
 
 export interface OAuthGuide {
   slug: string;
+  shareId?: string;
   name: string;
   category: string;
   website: string;

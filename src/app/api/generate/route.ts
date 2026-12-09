@@ -1,5 +1,6 @@
 import { NextRequest } from 'next/server';
 import { runLiveOAuthResearch } from '@/lib/agent';
+import { createSessionId, getSessionIdFromCookies } from '@/lib/session';
 import { AgentProgressEvent } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,7 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  const sessionId = (await getSessionIdFromCookies()) ?? createSessionId();
   const encoder = new TextEncoder();
 
   const stream = new ReadableStream({
@@ -35,10 +37,9 @@ export async function POST(req: NextRequest) {
       };
 
       try {
-        await runLiveOAuthResearch(query, send, req.signal);
+        await runLiveOAuthResearch(query, send, req.signal, sessionId);
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          // Request was cancelled by the client; nothing was saved.
           return;
         }
         send({

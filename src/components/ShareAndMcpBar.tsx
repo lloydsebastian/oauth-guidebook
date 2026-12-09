@@ -4,14 +4,25 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, Copy, Share2, Terminal, Trash2 } from 'lucide-react';
 
-export function ShareAndMcpBar({ slug, name }: { slug: string; name: string }) {
+export function ShareAndMcpBar({
+  slug,
+  name,
+  shareId,
+  isOwner = true,
+}: {
+  slug: string;
+  name: string;
+  shareId?: string;
+  isOwner?: boolean;
+}) {
   const router = useRouter();
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedMcp, setCopiedMcp] = useState(false);
   const [removing, setRemoving] = useState(false);
 
   const copyShareUrl = async () => {
-    const url = `${window.location.origin}/apps/${slug}`;
+    const query = shareId ? `?share=${encodeURIComponent(shareId)}` : '';
+    const url = `${window.location.origin}/apps/${slug}${query}`;
     await navigator.clipboard.writeText(url);
     setCopiedShare(true);
     setTimeout(() => setCopiedShare(false), 2000);
@@ -85,16 +96,18 @@ export function ShareAndMcpBar({ slug, name }: { slug: string; name: string }) {
         )}
       </button>
 
-      <button
-        type="button"
-        onClick={removeGuide}
-        disabled={removing}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
-        title="Remove this guide"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-        {removing ? 'Removing...' : 'Remove'}
-      </button>
+      {isOwner && (
+        <button
+          type="button"
+          onClick={removeGuide}
+          disabled={removing}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+          title="Remove this guide"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {removing ? 'Removing...' : 'Remove'}
+        </button>
+      )}
     </div>
   );
 }

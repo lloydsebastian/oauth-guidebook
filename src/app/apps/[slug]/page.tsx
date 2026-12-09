@@ -13,6 +13,7 @@ import {
   User,
   Wrench,
 } from 'lucide-react';
+import { getSessionIdFromCookies } from '@/lib/session';
 import { getGuideBySlug } from '@/lib/store';
 import {
   DifficultyBadge,
@@ -25,15 +26,21 @@ export const dynamic = 'force-dynamic';
 
 export default async function GuideDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ share?: string }>;
 }) {
   const { slug } = await params;
-  const guide = await getGuideBySlug(slug);
+  const { share } = await searchParams;
+  const sessionId = await getSessionIdFromCookies();
+  const found = await getGuideBySlug(slug, sessionId, share);
 
-  if (!guide) {
+  if (!found) {
     notFound();
   }
+
+  const { guide, isOwner } = found;
 
   return (
     <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
@@ -45,7 +52,12 @@ export default async function GuideDetailPage({
           <ArrowLeft className="h-4 w-4" />
           Back to OAuth Library
         </Link>
-        <ShareAndMcpBar slug={guide.slug} name={guide.name} />
+        <ShareAndMcpBar
+          slug={guide.slug}
+          name={guide.name}
+          shareId={guide.shareId}
+          isOwner={isOwner}
+        />
       </div>
 
       {(guide.fallbackNotice || guide.generatedBy === 'live_agent_probe') && (

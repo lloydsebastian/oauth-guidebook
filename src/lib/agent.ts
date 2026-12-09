@@ -861,7 +861,8 @@ function buildProbeOnlyGuide(
 export async function runLiveOAuthResearch(
   query: string,
   emit: (ev: AgentProgressEvent) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  sessionId = 'default'
 ): Promise<OAuthGuide> {
   const parsedTarget = parseTarget(query);
   let { name, slug, candidateDomains } = parsedTarget;
@@ -900,11 +901,11 @@ export async function runLiveOAuthResearch(
     message: `Resolving target "${name}" (${candidateDomains.slice(0, 3).join(', ')})...`,
   });
 
-  const existing = await getGuideBySlug(slug);
-  if (existing && existing.generatedBy === 'curated') {
+  const existing = await getGuideBySlug(slug, sessionId);
+  if (existing && existing.guide.generatedBy === 'curated') {
     emit({
       stage: 'probe',
-      message: `Found curated guide for ${existing.name}; running fresh live endpoint check...`,
+      message: `Found curated guide for ${existing.guide.name}; running fresh live endpoint check...`,
     });
   }
 
@@ -957,17 +958,17 @@ export async function runLiveOAuthResearch(
 
   // Final abort check before persisting
   if (signal?.aborted) {
-    await deleteGeneratedGuide(finalGuide.slug);
+    await deleteGeneratedGuide(finalGuide.slug, sessionId);
     throw new DOMException('Generation cancelled by user', 'AbortError');
   }
 
-  await saveGeneratedGuide(finalGuide);
+  const savedGuide = await saveGeneratedGuide(finalGuide, sessionId);
 
   emit({
     stage: 'done',
-    message: `Guide ready for ${finalGuide.name}!`,
-    guide: finalGuide,
+    message: `Guide ready for ${savedGuide.name}!`,
+    guide: savedGuide,
   });
 
-  return finalGuide;
+  return savedGuide;
 }
