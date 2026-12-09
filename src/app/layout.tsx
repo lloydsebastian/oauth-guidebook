@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { AuthStatusNav } from '@/components/AuthStatusNav';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -24,7 +25,7 @@ export default function RootLayout({
               </span>
               <span>OAuth Guidebook</span>
             </Link>
-            <nav className="flex items-center gap-4 text-xs font-medium text-slate-600">
+            <nav className="flex items-center gap-3 text-xs font-medium text-slate-600">
               <Link href="/" className="hover:text-slate-900">
                 Library
               </Link>
@@ -34,6 +35,7 @@ export default function RootLayout({
               >
                 MCP Server
               </Link>
+              <AuthStatusNav />
             </nav>
           </div>
         </header>

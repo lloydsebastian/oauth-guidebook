@@ -4,7 +4,7 @@ import { SEED_GUIDES } from '@/data/seed-guides';
 import { OAuthGuide } from '@/lib/types';
 import { db } from '@/lib/db';
 import { ensureDbSchema } from '@/lib/db/ensure-schema';
-import { generatedGuides, mcpConnections } from '@/lib/db/schema';
+import { generatedGuides, mcpConnections, users } from '@/lib/db/schema';
 
 function normalizeSlug(slug: string): string {
   return slug.toLowerCase().trim();
@@ -283,4 +283,89 @@ export async function authenticateMcpToken(
     .returning();
 
   return toRecord(updated);
+}
+
+export async function createUserAccount(
+  email: string,
+  passwordHash: string
+): Promise<{ id: string; email: string } | null> {
+  await ensureDbSchema();
+  const normalized = email.toLowerCase().trim();
+  const [existing] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, normalized))
+    .limit(1);
+
+  if (existing) return null;
+
+  const [created] = await db
+    .insert(users)
+    .values({
+      id: crypto.randomUUID(),
+      email: normalized,
+      passwordHash,
+    })
+    .returning({ id: users.id, email: users.email });
+
+  return created;
+}
+
+export async function findUserByEmail(
+  email: string
+): Promise<{ id: string; email: string; passwordHash: string } | null> {
+  await ensureDbSchema();
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email.toLowerCase().trim()))
+    .limit(1);
+  return user ?? null;
+}
+
+export async function findUserById(
+  id: string
+): Promise<{ id: string; email: string } | null> {
+  await ensureDbSchema();
+  const [user] = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(eq(users.id, id))
+    .limit(1);
+  return user ?? null;
+}
+
+export async function claimGuestSessionForUser(
+  guestSessionId: string | null,
+  userId: string
+): Promise<void> {
+  if (!guestSessionId || guestSessionId.startsWith('user:')) return;
+  await ensureDbSchema();
+  const targetSession = `user:${userId}`;
+
+  // Move guest guides into user's account (skipping any slug that already exists)
+  const guestGuides = await db
+    .select()
+    .from(generatedGuides)
+    .where(eq(generatedGuides.sessionId, guestSessionId));
+
+  for (const g of guestGuides) {
+    await db
+      .insert(generatedGuides)
+      .values({
+        sessionId: targetSession,
+        slug: g.slug,
+        shareId: g.shareId,
+        data: g.data,
+        createdAt: g.createdAt,
+        updatedAt: g.updatedAt,
+      })
+      .onConflictDoNothing();
+  }
+
+  // Move guest MCP connections into user's account
+  await db
+    .update(mcpConnections)
+    .set({ sessionId: targetSession })
+    .where(eq(mcpConnections.sessionId, guestSessionId));
 }

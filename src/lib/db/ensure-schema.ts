@@ -93,6 +93,13 @@ async function runMigration() {
       END $$;
 
       CREATE INDEX IF NOT EXISTS idx_mcp_connections_session_id ON mcp_connections (session_id);
+
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
     `);
   } finally {
     client.release();
